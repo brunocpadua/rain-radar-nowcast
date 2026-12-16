@@ -1,0 +1,12 @@
+{
+  "domain": "rain_radar_nowcast",
+  "name": "Rain Radar Nowcast",
+  "codeowners": ["@brunocpadua"],
+  "config_flow": true,
+  "documentation": "https://github.com/brunocpadua/rain-radar-nowcast",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/brunocpadua/rain-radar-nowcast/issues",
+  "requirements": ["numpy>=1.26.0"],
+  "version": "1.0.0"
+}

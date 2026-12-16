@@ -1,0 +1,98 @@
+"""Unit tests for the pure radar logic (no network, no Home Assistant)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+PKG = Path(__file__).parents[1] / "custom_components" / "rain_radar_nowcast"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("rrn", PKG / "__init__.py", submodule_search_locations=[str(PKG)])
+    pkg = importlib.util.module_from_spec(spec)
+    sys.modules["rrn"] = pkg
+    for name in ("palette", "radar"):
+        s = importlib.util.spec_from_file_location(f"rrn.{name}", PKG / f"{name}.py")
+        m = importlib.util.module_from_spec(s)
+        sys.modules[f"rrn.{name}"] = m
+        s.loader.exec_module(m)
+    return sys.modules["rrn.radar"]
+
+
+radar = _load()
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def _frames(grid, start_x, start_y, vx, vy, n=6, size=12, dbz=40.0):
+    frames = []
+    for k in range(n):
+        f = np.full((grid.size, grid.size), radar.NO_ECHO, dtype=np.float32)
+        x, y = int(start_x + vx * 10 * k), int(start_y + vy * 10 * k)
+        f[max(y - size, 0) : y + size, max(x - size, 0) : x + size] = dbz
+        img = Image.new("RGBA", (grid.size, grid.size))
+        frames.append(radar.Frame(T0 + timedelta(minutes=10 * k), str(k), img, f))
+    return frames
+
+
+def test_grid_is_centred():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    assert abs(g.hx - g.size / 2) < 1.5 and abs(g.hy - g.size / 2) < 1.5
+    assert 1.0 < g.km_per_px < 1.3
+
+
+def test_palette_round_trip():
+    key, dbz = next(iter(radar.UNIVERSAL_BLUE.items()))
+    rgba = tuple(int(key[i : i + 2], 16) for i in (0, 2, 4, 6))
+    img = Image.new("RGBA", (2, 2), rgba)
+    assert radar.to_dbz(img)[0, 0] == dbz
+    assert radar.to_dbz(Image.new("RGBA", (2, 2)))[0, 0] == radar.NO_ECHO
+
+
+def test_marshall_palmer():
+    assert radar.dbz_to_mmh(radar.NO_ECHO) == 0
+    assert 2.0 < radar.dbz_to_mmh(30) < 3.5
+    assert 10 < radar.dbz_to_mmh(40) < 14
+
+
+def test_motion_and_arrival():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    # a cell 60 px west of the location moving east at 0.5 px/min
+    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0)
+    now = frames[-1].time
+    res = radar.analyse(frames, g, now=now, threshold=20, horizon_min=180)
+    vx, vy = res["motion_px_min"]
+    assert abs(vx - 0.5) < 0.1 and abs(vy) < 0.1
+    assert res["heading"] == 90  # moving east
+    assert not res["raining"]
+    # leading edge is ~60-12 px away at 0.5 px/min: ~90 min, minus sampling radius
+    assert 60 <= res["minutes_to_rain"] <= 110
+    assert res["nearest_bearing"] == 270  # rain lies to the west
+
+
+def test_rain_moving_away():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx + 40, g.hy, 0.5, 0.0)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
+    assert res["minutes_to_rain"] is None
+
+
+def test_raining_now():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx - 25, g.hy, 0.5, 0.0, size=30)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=60)
+    assert res["raining"] and res["minutes_to_rain"] == 0 and res["intensity_now"] > 5
+
+
+def test_render():
+    g = radar.Grid.build(0.0, 0.0, 60)
+    frames = _frames(g, g.hx - 30, g.hy, 0.3, 0.0)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=60)
+    png = radar.render(frames, g, res, None, timezone.utc, animated=False)
+    gif = radar.render(frames, g, res, None, timezone.utc, animated=True)
+    assert png[:4] == b"\x89PNG" and gif[:3] == b"GIF"

@@ -1,0 +1,459 @@
+"""Radar download, decoding, motion estimation and extrapolation.
+
+Everything except the two ``async_fetch_*`` helpers is plain numpy/Pillow code with
+no Home Assistant dependency, so it can be unit-tested and run in an executor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import aiohttp
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from .palette import UNIVERSAL_BLUE
+
+INDEX_URL = "https://api.rainviewer.com/public/weather-maps.json"
+OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+ZOOM = 7  # highest zoom level served by the free RainViewer API
+TILE = 256
+EARTH_KM = 40075.016686
+NO_ECHO = -32.0
+MAX_SPEED_KMH = 150.0
+
+# Colour lookup: packed RGBA uint32 -> dBZ
+_KEYS = np.array([int(k, 16) for k in UNIVERSAL_BLUE], dtype=np.uint32)
+_VALS = np.array(list(UNIVERSAL_BLUE.values()), dtype=np.float32)
+_ORDER = np.argsort(_KEYS)
+_KEYS, _VALS = _KEYS[_ORDER], _VALS[_ORDER]
+
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+
+class RadarError(Exception):
+    """Raised when radar data cannot be fetched."""
+
+
+# --------------------------------------------------------------------------- geometry
+@dataclass(frozen=True)
+class Grid:
+    """Square pixel window (Web Mercator, zoom ZOOM) centred on the location."""
+
+    lat: float
+    lon: float
+    radius_km: float
+    x0: int  # global pixel of the window's left edge
+    y0: int  # global pixel of the window's top edge
+    size: int
+    hx: float  # location inside the window (pixels)
+    hy: float
+    km_per_px: float
+
+    @classmethod
+    def build(cls, lat: float, lon: float, radius_km: float) -> Grid:
+        n = 2**ZOOM * TILE
+        gx = (lon + 180.0) / 360.0 * n
+        gy = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+        km_per_px = EARTH_KM * math.cos(math.radians(lat)) / n
+        r = int(math.ceil(radius_km / km_per_px))
+        x0, y0 = int(gx) - r, int(gy) - r
+        return cls(lat, lon, radius_km, x0, y0, 2 * r + 1, gx - x0, gy - y0, km_per_px)
+
+    def tiles(self) -> list[tuple[int, int]]:
+        """Tiles (x, y) covering the window."""
+        n = 2**ZOOM
+        t0x, t0y = self.x0 // TILE, self.y0 // TILE
+        t1x, t1y = (self.x0 + self.size) // TILE, (self.y0 + self.size) // TILE
+        return [
+            (tx % n, ty)
+            for tx in range(t0x, t1x + 1)
+            for ty in range(max(t0y, 0), min(t1y, n - 1) + 1)
+        ]
+
+    def tile_offset(self, tx: int, ty: int) -> tuple[int, int]:
+        """Where a tile's top-left corner falls inside the window."""
+        n = 2**ZOOM
+        ox = tx * TILE - self.x0
+        # handle the antimeridian wrap
+        if ox < -TILE * (n // 2):
+            ox += n * TILE
+        elif ox > TILE * (n // 2):
+            ox -= n * TILE
+        return ox, ty * TILE - self.y0
+
+
+def mosaic(grid: Grid, tiles: dict[tuple[int, int], bytes | None]) -> Image.Image:
+    """Assemble tile PNGs into one RGBA image of the window."""
+    img = Image.new("RGBA", (grid.size, grid.size), (0, 0, 0, 0))
+    for (tx, ty), data in tiles.items():
+        if not data:
+            continue
+        try:
+            tile = Image.open(io.BytesIO(data)).convert("RGBA")
+        except OSError:
+            continue
+        img.paste(tile, grid.tile_offset(tx, ty))
+    return img
+
+
+def to_dbz(img: Image.Image) -> np.ndarray:
+    """Turn a Universal Blue RGBA image into a reflectivity (dBZ) array."""
+    a = np.asarray(img, dtype=np.uint8)
+    packed = (
+        (a[..., 0].astype(np.uint32) << 24)
+        | (a[..., 1].astype(np.uint32) << 16)
+        | (a[..., 2].astype(np.uint32) << 8)
+        | a[..., 3].astype(np.uint32)
+    )
+    idx = np.clip(np.searchsorted(_KEYS, packed), 0, len(_KEYS) - 1)
+    out = np.where(_KEYS[idx] == packed, _VALS[idx], NO_ECHO).astype(np.float32)
+    return out
+
+
+def dbz_to_mmh(dbz: float) -> float:
+    """Marshall-Palmer: Z = 200 R^1.6."""
+    if dbz is None or dbz <= NO_ECHO:
+        return 0.0
+    return round((10 ** (dbz / 10.0) / 200.0) ** (1 / 1.6), 2)
+
+
+# --------------------------------------------------------------------------- download
+@dataclass
+class Frame:
+    time: datetime
+    path: str
+    image: Image.Image
+    dbz: np.ndarray
+
+
+@dataclass
+class Fetcher:
+    """Downloads frames, caching every tile that has already been seen."""
+
+    session: aiohttp.ClientSession
+    user_agent: str
+    _frames: dict[str, Frame] = field(default_factory=dict)
+    _basemap: Image.Image | None = None
+
+    async def _get(self, url: str) -> bytes | None:
+        try:
+            async with self.session.get(
+                url,
+                headers={"User-Agent": self.user_agent},
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.read()
+        except (aiohttp.ClientError, TimeoutError):
+            return None
+
+    async def async_frames(self, grid: Grid, loop: asyncio.AbstractEventLoop) -> list[Frame]:
+        try:
+            async with self.session.get(
+                INDEX_URL,
+                headers={"User-Agent": self.user_agent},
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                resp.raise_for_status()
+                index = await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise RadarError(f"radar index unavailable: {err}") from err
+        host = index.get("host")
+        past = (index.get("radar") or {}).get("past") or []
+        if not host or not past:
+            raise RadarError("radar index has no frames")
+        wanted = {p["path"]: p["time"] for p in past}
+        for path in list(self._frames):
+            if path not in wanted:
+                del self._frames[path]
+        for path, ts in wanted.items():
+            if path in self._frames:
+                continue
+            urls = {
+                t: f"{host}{path}/{TILE}/{ZOOM}/{t[0]}/{t[1]}/2/0_0.png" for t in grid.tiles()
+            }
+            data = await asyncio.gather(*(self._get(u) for u in urls.values()))
+            if not any(data):
+                continue
+            tiles = dict(zip(urls, data, strict=True))
+            img = await loop.run_in_executor(None, mosaic, grid, tiles)
+            dbz = await loop.run_in_executor(None, to_dbz, img)
+            self._frames[path] = Frame(datetime.fromtimestamp(ts, timezone.utc), path, img, dbz)
+        frames = sorted(self._frames.values(), key=lambda f: f.time)
+        if not frames:
+            raise RadarError("no radar tiles could be downloaded")
+        return frames
+
+    async def async_basemap(self, grid: Grid, loop: asyncio.AbstractEventLoop) -> Image.Image | None:
+        """OpenStreetMap background, downloaded once and kept in memory."""
+        if self._basemap is None:
+            urls = {t: OSM_URL.format(z=ZOOM, x=t[0], y=t[1]) for t in grid.tiles()}
+            data = await asyncio.gather(*(self._get(u) for u in urls.values()))
+            if any(data):
+                self._basemap = await loop.run_in_executor(
+                    None, mosaic, grid, dict(zip(urls, data, strict=True))
+                )
+        return self._basemap
+
+
+# --------------------------------------------------------------------------- analysis
+def _phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
+    """Sub-pixel shift (dx, dy) that moves ``b`` onto ``a``, plus peak sharpness."""
+    win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1]))
+    fa, fb = np.fft.fft2(a * win), np.fft.fft2(b * win)
+    cross = fa * np.conj(fb)
+    r = np.fft.ifft2(cross / (np.abs(cross) + 1e-9)).real
+    py, px = np.unravel_index(int(r.argmax()), r.shape)
+    peak = r[py, px]
+    quality = float(peak / (r.std() + 1e-9))
+
+    def refine(c_m: float, c_0: float, c_p: float) -> float:
+        den = c_m - 2 * c_0 + c_p
+        return 0.0 if den == 0 else 0.5 * (c_m - c_p) / den
+
+    h, w = r.shape
+    dy = py + refine(r[(py - 1) % h, px], peak, r[(py + 1) % h, px])
+    dx = px + refine(r[py, (px - 1) % w], peak, r[py, (px + 1) % w])
+    if dy > h / 2:
+        dy -= h
+    if dx > w / 2:
+        dx -= w
+    return float(dx), float(dy), quality
+
+
+def estimate_motion(
+    frames: list[Frame], grid: Grid, threshold: float
+) -> tuple[float, float, float]:
+    """Echo motion in pixels per minute (vx, vy) and a 0..1 confidence."""
+    if len(frames) < 2:
+        return 0.0, 0.0, 0.0
+    fields = [np.clip(f.dbz - threshold + 5.0, 0.0, None) for f in frames]
+    # Prefer the area around the location; fall back to the whole window.
+    r = int(min(grid.size // 2, 120 / grid.km_per_px))
+    cy, cx = int(grid.hy), int(grid.hx)
+    local = (slice(max(cy - r, 0), cy + r + 1), slice(max(cx - r, 0), cx + r + 1))
+    region = local if (fields[-1][local] > 0).mean() > 0.01 else (slice(None), slice(None))
+
+    estimates: list[tuple[float, float, float]] = []
+    last = len(frames) - 1
+    for newer in (last, last - 1):
+        for lag in (1, 2, 3):
+            older = newer - lag
+            if older < 0:
+                continue
+            a, b = fields[newer][region], fields[older][region]
+            if (a > 0).sum() < 30 or (b > 0).sum() < 30:
+                continue
+            minutes = (frames[newer].time - frames[older].time).total_seconds() / 60
+            if minutes <= 0:
+                continue
+            dx, dy, q = _phase_shift(a, b)
+            estimates.append((dx / minutes, dy / minutes, q))
+    if not estimates:
+        return 0.0, 0.0, 0.0
+    arr = np.array(estimates)
+    vx, vy = float(np.median(arr[:, 0])), float(np.median(arr[:, 1]))
+    speed_kmh = math.hypot(vx, vy) * grid.km_per_px * 60
+    if speed_kmh > MAX_SPEED_KMH:
+        return 0.0, 0.0, 0.0
+    spread = float(np.median(np.hypot(arr[:, 0] - vx, arr[:, 1] - vy))) * grid.km_per_px * 60
+    confidence = max(0.0, min(1.0, 1.0 - spread / 30.0)) * min(1.0, len(estimates) / 4)
+    return vx, vy, round(confidence, 2)
+
+
+def _sample(dbz: np.ndarray, x: float, y: float, radius: float) -> float:
+    """Highest reflectivity within ``radius`` pixels of (x, y)."""
+    r = int(math.ceil(radius))
+    ix, iy = int(round(x)), int(round(y))
+    h, w = dbz.shape
+    if ix + r < 0 or iy + r < 0 or ix - r >= w or iy - r >= h:
+        return NO_ECHO
+    win = dbz[max(iy - r, 0) : iy + r + 1, max(ix - r, 0) : ix + r + 1]
+    return float(win.max()) if win.size else NO_ECHO
+
+
+def bearing(dx: float, dy: float) -> float:
+    """Compass bearing (degrees) of a pixel offset; +y points south."""
+    return round((math.degrees(math.atan2(dx, -dy)) + 360.0) % 360.0, 0)
+
+
+def compass(deg: float | None) -> str | None:
+    if deg is None:
+        return None
+    return COMPASS[int((deg + 22.5) // 45) % 8]
+
+
+def analyse(
+    frames: list[Frame],
+    grid: Grid,
+    *,
+    now: datetime,
+    threshold: float,
+    horizon_min: int,
+    step_min: int = 5,
+) -> dict[str, Any]:
+    """Current conditions at the location and the extrapolated nowcast."""
+    last = frames[-1]
+    age = max(0.0, (now - last.time).total_seconds() / 60)
+    vx, vy, confidence = estimate_motion(frames, grid, threshold)
+
+    dbz_now = _sample(last.dbz, grid.hx, grid.hy, 1.5)
+    # The newest frame is already some minutes old: move it forward to "now".
+    dbz_now_adv = _sample(last.dbz, grid.hx - vx * age, grid.hy - vy * age, 1.5)
+    raining = max(dbz_now, dbz_now_adv) >= threshold
+
+    forecast: list[dict[str, Any]] = []
+    minutes_to_rain: int | None = 0 if raining else None
+    arrival_dbz = max(dbz_now, dbz_now_adv) if raining else NO_ECHO
+    for m in range(step_min, horizon_min + 1, step_min):
+        t = age + m
+        radius = 1.5 + t / 20.0  # uncertainty grows with lead time
+        d = _sample(last.dbz, grid.hx - vx * t, grid.hy - vy * t, radius)
+        forecast.append(
+            {
+                "datetime": (now + timedelta(minutes=m)).isoformat(),
+                "minutes": m,
+                "dbz": None if d <= NO_ECHO else round(d, 1),
+                "intensity": dbz_to_mmh(d) if d >= threshold else 0.0,
+            }
+        )
+        if minutes_to_rain is None and d >= threshold:
+            minutes_to_rain = m
+            arrival_dbz = d
+
+    wet = last.dbz >= threshold
+    nearest_km = nearest_deg = None
+    if wet.any():
+        ys, xs = np.nonzero(wet)
+        dist = np.hypot(xs - grid.hx, ys - grid.hy)
+        i = int(dist.argmin())
+        nearest_km = round(float(dist[i]) * grid.km_per_px, 1)
+        nearest_deg = bearing(xs[i] - grid.hx, ys[i] - grid.hy)
+    yy, xx = np.ogrid[: grid.size, : grid.size]
+    near = np.hypot(xx - grid.hx, yy - grid.hy) * grid.km_per_px <= 25
+    coverage = round(float(wet[near].mean() * 100), 1)
+
+    speed = math.hypot(vx, vy) * grid.km_per_px * 60
+    heading = bearing(vx, vy) if speed >= 2 else None
+    return {
+        "radar_time": last.time,
+        "radar_age_min": round(age, 1),
+        "frames": len(frames),
+        "raining": raining,
+        "dbz_now": None if dbz_now <= NO_ECHO else round(dbz_now, 1),
+        "intensity_now": dbz_to_mmh(dbz_now) if dbz_now >= threshold else 0.0,
+        "minutes_to_rain": minutes_to_rain,
+        "arrival_intensity": dbz_to_mmh(arrival_dbz) if minutes_to_rain is not None else None,
+        "max_intensity": max((f["intensity"] for f in forecast), default=0.0),
+        "nearest_km": 0.0 if raining else nearest_km,
+        "nearest_bearing": None if raining else nearest_deg,
+        "coverage_25km": coverage,
+        "speed_kmh": round(speed, 0),
+        "heading": heading,
+        "confidence": confidence,
+        "motion_px_min": (vx, vy),
+        "forecast": forecast,
+    }
+
+
+# --------------------------------------------------------------------------- rendering
+def _font(size: int) -> ImageFont.ImageFont:
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:  # Pillow < 10.1
+        return ImageFont.load_default()
+
+
+def _shift(img: Image.Image, dx: float, dy: float) -> Image.Image:
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out.paste(img, (int(round(dx)), int(round(dy))))
+    return out
+
+
+def _decorate(
+    img: Image.Image, grid: Grid, result: dict[str, Any], title: str, out_size: int
+) -> Image.Image:
+    img = img.resize((out_size, out_size), Image.LANCZOS)
+    draw = ImageDraw.Draw(img)
+    s = out_size / grid.size
+    cx, cy = grid.hx * s, grid.hy * s
+    font = _font(max(12, out_size // 40))
+    for km in (10, 25, 50, 100, 200):
+        if km > grid.radius_km:
+            break
+        r = km / grid.km_per_px * s
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(70, 70, 70, 170), width=1)
+        draw.text((cx + r * 0.71 + 2, cy - r * 0.71 - 14), f"{km} km", fill=(50, 50, 50, 255), font=font)
+    vx, vy = result["motion_px_min"]
+    if result["heading"] is not None:
+        ln = min(out_size * 0.12, math.hypot(vx, vy) * 30 * s)  # 30 minutes of travel
+        ang = math.atan2(vy, vx)
+        ex, ey = cx + ln * math.cos(ang), cy + ln * math.sin(ang)
+        draw.line((cx, cy, ex, ey), fill=(30, 30, 30, 230), width=3)
+        for side in (2.6, -2.6):
+            draw.line(
+                (ex, ey, ex + 10 * math.cos(ang + side), ey + 10 * math.sin(ang + side)),
+                fill=(30, 30, 30, 230),
+                width=3,
+            )
+    draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=(220, 0, 0, 255), outline=(255, 255, 255, 255), width=2)
+    bar = int(font.size * 1.6) if hasattr(font, "size") else 22
+    draw.rectangle((0, 0, out_size, bar), fill=(255, 255, 255, 215))
+    draw.text((6, 4), title, fill=(0, 0, 0, 255), font=font)
+    draw.rectangle((0, out_size - bar, out_size, out_size), fill=(255, 255, 255, 190))
+    draw.text((6, out_size - bar + 4), "Radar: RainViewer | Map: (c) OpenStreetMap contributors", fill=(60, 60, 60, 255), font=font)
+    return img
+
+
+def render(
+    frames: list[Frame],
+    grid: Grid,
+    result: dict[str, Any],
+    basemap: Image.Image | None,
+    tz: Any,
+    *,
+    animated: bool,
+    out_size: int = 600,
+    future_steps: int = 3,
+) -> bytes:
+    """PNG of the latest frame, or an animated GIF of the past frames plus nowcast."""
+    if basemap is not None:
+        bg = Image.blend(basemap, Image.new("RGBA", basemap.size, (255, 255, 255, 255)), 0.35)
+    else:
+        bg = Image.new("RGBA", (grid.size, grid.size), (236, 236, 236, 255))
+
+    def eta_text() -> str:
+        if result["raining"]:
+            return "raining now"
+        m = result["minutes_to_rain"]
+        return f"rain in ~{m} min" if m is not None else "no rain expected"
+
+    def frame_img(img: Image.Image, when: datetime, label: str) -> Image.Image:
+        local = when.astimezone(tz)
+        return _decorate(Image.alpha_composite(bg, img), grid, result, f"{local:%H:%M} {label}", out_size)
+
+    if not animated:
+        out = frame_img(frames[-1].image, frames[-1].time, f"| {eta_text()}")
+        buf = io.BytesIO()
+        out.convert("RGB").save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+
+    images = [frame_img(f.image, f.time, "radar") for f in frames]
+    vx, vy = result["motion_px_min"]
+    step = 10
+    for k in range(1, future_steps + 1):
+        t = k * step
+        when = frames[-1].time + timedelta(minutes=t)
+        images.append(frame_img(_shift(frames[-1].image, vx * t, vy * t), when, "forecast"))
+    images += [images[-1]] * 2
+    rgb = [im.convert("RGB").quantize(colors=128, method=Image.Quantize.MEDIANCUT) for im in images]
+    buf = io.BytesIO()
+    rgb[0].save(buf, format="GIF", save_all=True, append_images=rgb[1:], duration=600, loop=0, optimize=True)
+    return buf.getvalue()

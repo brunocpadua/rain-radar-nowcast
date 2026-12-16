@@ -1,0 +1,128 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Rain Radar Nowcast",
+        "description": "Minutes until rain, extrapolated from radar images. Works anywhere RainViewer has radar coverage.",
+        "data": {
+          "name": "Name",
+          "location": "Location",
+          "radius_km": "Radar radius",
+          "threshold_dbz": "Rain threshold",
+          "horizon_minutes": "Forecast horizon",
+          "alert_minutes": "Alert window",
+          "basemap": "Show map"
+        },
+        "data_description": {
+          "name": "Name of the device and its entities.",
+          "location": "Point to watch. Defaults to your Home Assistant home.",
+          "radius_km": "How far around the location to look for rain (50-300 km).",
+          "threshold_dbz": "Reflectivity counted as rain. 20 dBZ is light rain (~0.6 mm/h); raise it to ignore drizzle.",
+          "horizon_minutes": "How far ahead to extrapolate. Accuracy drops after about 60 minutes.",
+          "alert_minutes": "'Rain expected' turns on when rain is due within this many minutes.",
+          "basemap": "Draw an OpenStreetMap background behind the radar image."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the RainViewer API."
+    },
+    "abort": {
+      "already_configured": "This location is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Radar settings",
+        "data": {
+          "radius_km": "Radar radius",
+          "threshold_dbz": "Rain threshold",
+          "horizon_minutes": "Forecast horizon",
+          "alert_minutes": "Alert window",
+          "basemap": "Show map"
+        },
+        "data_description": {
+          "radius_km": "How far around the location to look for rain (50-300 km).",
+          "threshold_dbz": "Reflectivity counted as rain. 20 dBZ is light rain (~0.6 mm/h); raise it to ignore drizzle.",
+          "horizon_minutes": "How far ahead to extrapolate. Accuracy drops after about 60 minutes.",
+          "alert_minutes": "'Rain expected' turns on when rain is due within this many minutes.",
+          "basemap": "Draw an OpenStreetMap background behind the radar image."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "minutes_to_rain": {
+        "name": "Minutes until rain"
+      },
+      "intensity_now": {
+        "name": "Rain intensity now"
+      },
+      "arrival_intensity": {
+        "name": "Intensity on arrival"
+      },
+      "max_intensity": {
+        "name": "Max forecast intensity"
+      },
+      "nearest_rain_distance": {
+        "name": "Nearest rain distance"
+      },
+      "nearest_rain_direction": {
+        "name": "Nearest rain direction",
+        "state": {
+          "N": "North",
+          "NE": "Northeast",
+          "E": "East",
+          "SE": "Southeast",
+          "S": "South",
+          "SW": "Southwest",
+          "W": "West",
+          "NW": "Northwest"
+        }
+      },
+      "rain_coverage": {
+        "name": "Rain coverage within 25 km"
+      },
+      "storm_speed": {
+        "name": "Rain movement speed"
+      },
+      "storm_heading": {
+        "name": "Rain moving towards",
+        "state": {
+          "N": "North",
+          "NE": "Northeast",
+          "E": "East",
+          "SE": "Southeast",
+          "S": "South",
+          "SW": "Southwest",
+          "W": "West",
+          "NW": "Northwest"
+        }
+      },
+      "radar_time": {
+        "name": "Radar image time"
+      },
+      "motion_confidence": {
+        "name": "Motion confidence"
+      }
+    },
+    "binary_sensor": {
+      "raining": {
+        "name": "Raining"
+      },
+      "rain_expected": {
+        "name": "Rain expected"
+      }
+    },
+    "camera": {
+      "radar_image": {
+        "name": "Radar"
+      },
+      "radar_loop": {
+        "name": "Radar loop"
+      }
+    }
+  }
+}

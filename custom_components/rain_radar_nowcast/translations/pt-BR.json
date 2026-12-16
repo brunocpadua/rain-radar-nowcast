@@ -1,0 +1,128 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Rain Radar Nowcast",
+        "description": "Minutos até a chuva, projetados a partir das imagens de radar. Funciona onde o RainViewer tiver cobertura de radar.",
+        "data": {
+          "name": "Nome",
+          "location": "Local",
+          "radius_km": "Raio do radar",
+          "threshold_dbz": "Limite de chuva",
+          "horizon_minutes": "Horizonte da previsão",
+          "alert_minutes": "Janela de alerta",
+          "basemap": "Mostrar mapa"
+        },
+        "data_description": {
+          "name": "Nome do dispositivo e das entidades.",
+          "location": "Ponto a monitorar. O padrão é a casa configurada no Home Assistant.",
+          "radius_km": "Até que distância procurar chuva (50-300 km).",
+          "threshold_dbz": "Refletividade considerada chuva. 20 dBZ é chuva fraca (~0,6 mm/h); aumente para ignorar garoa.",
+          "horizon_minutes": "Até quanto tempo à frente projetar. A precisão cai depois de ~60 minutos.",
+          "alert_minutes": "'Chuva prevista' liga quando a chuva deve chegar dentro desse tempo.",
+          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Não foi possível acessar a API do RainViewer."
+    },
+    "abort": {
+      "already_configured": "Este local já está configurado."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configurações do radar",
+        "data": {
+          "radius_km": "Raio do radar",
+          "threshold_dbz": "Limite de chuva",
+          "horizon_minutes": "Horizonte da previsão",
+          "alert_minutes": "Janela de alerta",
+          "basemap": "Mostrar mapa"
+        },
+        "data_description": {
+          "radius_km": "Até que distância procurar chuva (50-300 km).",
+          "threshold_dbz": "Refletividade considerada chuva. 20 dBZ é chuva fraca (~0,6 mm/h); aumente para ignorar garoa.",
+          "horizon_minutes": "Até quanto tempo à frente projetar. A precisão cai depois de ~60 minutos.",
+          "alert_minutes": "'Chuva prevista' liga quando a chuva deve chegar dentro desse tempo.",
+          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "minutes_to_rain": {
+        "name": "Minutos até a chuva"
+      },
+      "intensity_now": {
+        "name": "Intensidade da chuva agora"
+      },
+      "arrival_intensity": {
+        "name": "Intensidade na chegada"
+      },
+      "max_intensity": {
+        "name": "Intensidade máxima prevista"
+      },
+      "nearest_rain_distance": {
+        "name": "Distância da chuva mais próxima"
+      },
+      "nearest_rain_direction": {
+        "name": "Direção da chuva mais próxima",
+        "state": {
+          "N": "Norte",
+          "NE": "Nordeste",
+          "E": "Leste",
+          "SE": "Sudeste",
+          "S": "Sul",
+          "SW": "Sudoeste",
+          "W": "Oeste",
+          "NW": "Noroeste"
+        }
+      },
+      "rain_coverage": {
+        "name": "Cobertura de chuva em 25 km"
+      },
+      "storm_speed": {
+        "name": "Velocidade da chuva"
+      },
+      "storm_heading": {
+        "name": "Chuva indo para",
+        "state": {
+          "N": "Norte",
+          "NE": "Nordeste",
+          "E": "Leste",
+          "SE": "Sudeste",
+          "S": "Sul",
+          "SW": "Sudoeste",
+          "W": "Oeste",
+          "NW": "Noroeste"
+        }
+      },
+      "radar_time": {
+        "name": "Horário da imagem do radar"
+      },
+      "motion_confidence": {
+        "name": "Confiança do movimento"
+      }
+    },
+    "binary_sensor": {
+      "raining": {
+        "name": "Chovendo"
+      },
+      "rain_expected": {
+        "name": "Chuva prevista"
+      }
+    },
+    "camera": {
+      "radar_image": {
+        "name": "Radar"
+      },
+      "radar_loop": {
+        "name": "Radar animado"
+      }
+    }
+  }
+}
