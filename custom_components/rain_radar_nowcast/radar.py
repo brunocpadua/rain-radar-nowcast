@@ -412,6 +412,49 @@ def cell_trend(
     }
 
 
+# Strong rain closing in, independent of the motion vector. Convective systems often
+# grow towards a place (new cells forming on one side) while each cell drifts elsewhere,
+# so the advection forecast misses them.
+STRONG_DBZ = 35.0
+APPROACH_KM = 25.0
+APPROACH_AREA_KM = 30.0
+
+
+def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
+    """Nearest strong rain and whether it is closing in over the last ~20 minutes."""
+    use = frames[-3:]
+    if len(use) < 2:
+        return None
+    yy, xx = np.ogrid[: grid.size, : grid.size]
+    dist = np.hypot(xx - grid.hx, yy - grid.hy) * grid.km_per_px
+    near, area = [], []
+    for f in use:
+        strong = f.dbz >= STRONG_DBZ
+        near.append(float(dist[strong].min()) if strong.any() else None)
+        area.append(float((strong & (dist <= APPROACH_AREA_KM)).sum() * grid.km_per_px**2))
+    now_km, old_km = near[-1], near[0]
+    if now_km is None:
+        return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0.0, "eta_min": None}
+    ys, xs = np.nonzero(use[-1].dbz >= STRONG_DBZ)
+    i = int(np.argmin(np.hypot(xs - grid.hx, ys - grid.hy)))
+    minutes = max((use[-1].time - use[0].time).total_seconds() / 60, 1.0)
+    closing = old_km is not None and old_km - now_km >= 2.0
+    growing = area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
+    large = area[-1] >= 100
+    approaching = now_km <= APPROACH_KM and (closing or growing or large)
+    eta = None
+    if approaching and closing:
+        rate = (old_km - now_km) / minutes  # km per minute
+        eta = int(min(90, max(5, round(now_km / rate / 5) * 5)))
+    return {
+        "approaching": approaching,
+        "distance_km": round(now_km, 1),
+        "bearing": bearing(xs[i] - grid.hx, ys[i] - grid.hy),
+        "area_km2": round(area[-1]),
+        "eta_min": eta,
+    }
+
+
 def analyse(
     frames: list[Frame],
     grid: Grid,
@@ -444,7 +487,10 @@ def analyse(
     dry_run = 0
     for m in range(step_min, horizon_min + 1, step_min):
         t = age + m
-        radius = 1.5 + t / 20.0  # uncertainty grows with lead time
+        # Uncertainty grows with lead time - but only when the rain is actually being
+        # moved: with no trusted motion a growing radius would "reach" rain that is
+        # standing still and invent an arrival time.
+        radius = 1.5 + t / 20.0 if motion_ok else 1.5
         d = _sample(last.dbz, grid.hx - vx * t, grid.hy - vy * t, radius)
         if d > NO_ECHO:
             d += trend * t
@@ -537,6 +583,7 @@ def analyse(
         "cell_trend": cell["verdict"] if cell else None,
         "cell": cell,
         "dissipates_before_arrival": dissipates,
+        "approach": approach(frames, grid),
         "heading": heading,
         "confidence": confidence,
         "motion_px_min": (vx, vy),

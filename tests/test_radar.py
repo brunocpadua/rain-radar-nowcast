@@ -188,3 +188,30 @@ def test_cell_trend_verdicts():
     assert shrink["verdict"] == "decaying" and shrink["lifetime_min"] is not None
     assert grow["verdict"] == "growing"
     assert steady["verdict"] == "steady"
+
+
+def test_approach_detects_strong_rain_closing_in():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, off in enumerate((36, 28, 20)):  # km west of the location, closing in
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x = int(g.hx - off / g.km_per_px)
+        d[int(g.hy) - 6 : int(g.hy) + 6, x - 6 : x] = 45
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    a = radar.approach(frames, g)
+    assert a["approaching"] and a["eta_min"] is not None and 20 <= a["bearing"] % 360 <= 340
+
+
+def test_no_invented_arrival_without_motion():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i in range(4):  # rain 9 km away, standing still: no motion to measure
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x = int(g.hx + 9 / g.km_per_px)
+        d[int(g.hy) - 3 : int(g.hy) + 3, x : x + 6] = 30
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
+    if not res["motion_ok"]:
+        assert res["minutes_to_rain"] is None

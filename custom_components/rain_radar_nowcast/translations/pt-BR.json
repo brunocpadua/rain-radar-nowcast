@@ -148,6 +148,9 @@
       },
       "rain_expected": {
         "name": "Chuva prevista"
+      },
+      "strong_rain_approaching": {
+        "name": "Chuva forte se aproximando"
       }
     },
     "camera": {

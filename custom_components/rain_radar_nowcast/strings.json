@@ -148,6 +148,9 @@
       },
       "rain_expected": {
         "name": "Rain expected"
+      },
+      "strong_rain_approaching": {
+        "name": "Strong rain approaching"
       }
     },
     "camera": {

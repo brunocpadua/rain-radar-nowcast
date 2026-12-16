@@ -10,13 +10,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import RainRadarConfigEntry, RainRadarCoordinator
 from .entity import RainRadarEntity
+from .radar import compass
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: RainRadarConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     c = entry.runtime_data
-    async_add_entities([RainingNow(c), RainExpected(c)])
+    async_add_entities([RainingNow(c), RainExpected(c), StrongRainApproaching(c)])
 
 
 class RainingNow(RainRadarEntity, BinarySensorEntity):
@@ -44,3 +45,31 @@ class RainExpected(RainRadarEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"window_minutes": self.coordinator.alert_minutes}
+
+
+class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
+    """On when strong rain is close and closing in, even if its motion is unclear."""
+
+    _attr_device_class = BinarySensorDeviceClass.SAFETY
+
+    def __init__(self, coordinator: RainRadarCoordinator) -> None:
+        super().__init__(coordinator, "strong_rain_approaching")
+
+    @property
+    def _a(self) -> dict[str, Any]:
+        return self.coordinator.data.get("approach") or {}
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._a.get("approaching")) and not self.coordinator.data["raining"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        a = self._a
+        return {
+            "distance_km": a.get("distance_km"),
+            "direction": compass(a.get("bearing")),
+            "bearing": a.get("bearing"),
+            "strong_area_km2": a.get("area_km2"),
+            "eta_minutes": a.get("eta_min"),
+        }
