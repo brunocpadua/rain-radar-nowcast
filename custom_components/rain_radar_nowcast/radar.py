@@ -455,6 +455,8 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
         # consistently closing: overall at least 3 km nearer, never jumping back out
         steps = [b - a for a, b in zip(seen, seen[1:])]
         closing = len(seen) >= 2 and old_km - now_km >= 3.0 and all(st <= 3.0 for st in steps)
+        # clearly closing: three or more frames, never moving away, at least two real steps in
+        clear = len(seen) >= 3 and old_km - now_km >= 3.0 and all(st <= 0.5 for st in steps) and sum(st <= -1.0 for st in steps) >= 2
         eta = None
         if closing:
             left = now_km / ((old_km - now_km) / minutes)
@@ -476,6 +478,7 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
         cand = {
             "intensity_mm_h": round(dbz_to_mmh(peak), 1),
             "trend": trend,
+            "clear": clear and eta is not None,
             "approaching": True,
             "distance_km": round(now_km, 1),
             "bearing": bearing(xs[k] - grid.hx, ys[k] - grid.hy),
@@ -488,7 +491,7 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
             best = {**cand, "_key": key}
     if best is None:
         return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None,
-                "sector": None, "intensity_mm_h": None, "trend": None}
+                "sector": None, "intensity_mm_h": None, "trend": None, "clear": False}
     best.pop("_key")
     return best
 
@@ -499,8 +502,10 @@ def _approach_now(frames: list[Frame], grid: Grid, now: datetime) -> dict[str, A
         return a
     arrival = frames[-1].time + timedelta(minutes=a["eta_min"])
     left = (arrival - now).total_seconds() / 60
-    a["arrival"] = arrival
-    a["eta_min"] = int(max(5, round(left / 5) * 5))
+    eta = int(max(5, round(left / 5) * 5))
+    a["eta_min"] = eta
+    # the newest frame is minutes old: never show an arrival time already in the past
+    a["arrival"] = max(arrival, now + timedelta(minutes=eta)) if left < 5 else arrival
     return a
 
 

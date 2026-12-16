@@ -10,7 +10,7 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 - **Minutes until the rain stops** and the clock time it stops, while it is raining.
 - **Raining now** and **Rain expected** (within a window you choose) binary sensors.
 - Rain intensity now, on arrival (strongest in the first 30 minutes of rain) and the forecast maximum, in mm/h.
-- A 'strong rain approaching' alert when strong rain within 60 km is closing in (followed separately in 8 directions, expected within an hour) or spreading nearby, with its expected arrival time, intensity and whether it is growing, even when its motion cannot be measured (storms that build towards you). It stays on during light rain until the strong part arrives; an arrival estimate is given only when it is within an hour.
+- A 'strong rain approaching' alert when strong rain within 60 km is closing in (followed separately in 8 directions, expected within an hour) or spreading nearby, with its expected arrival time, intensity and whether it is growing. While it is already raining it only warns when strong rain is clearly closing in within 30 minutes, and a warning is dropped once its predicted time passes, even when its motion cannot be measured (storms that build towards you). It stays on during light rain until the strong part arrives; an arrival estimate is given only when it is within an hour.
 - Whether the arriving rain is growing, steady or weakening; rain that is shrinking fast enough to vanish before it arrives is not announced.
 - Distance and direction of the nearest rain, the direction the arriving rain comes from, and how much of the area within 25 km is wet.
 - Speed and direction the rain is moving.

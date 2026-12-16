@@ -14,6 +14,7 @@ from .entity import RainRadarEntity
 from .radar import STRONG_DBZ, compass
 
 HOLD_S = 20 * 60
+RAINING_ETA_MAX = 30
 
 
 async def async_setup_entry(
@@ -59,30 +60,45 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
         super().__init__(coordinator, "strong_rain_approaching")
         self._held: tuple[Any, dict[str, Any]] | None = None
 
-    @property
-    def _a(self) -> dict[str, Any]:
+    def _fresh(self) -> dict[str, Any]:
+        """Current approach result, with the stricter rule while it is already raining."""
         a = self.coordinator.data.get("approach") or {}
-        if not a.get("approaching") and self._held:
-            return self._held[1]
+        if not a.get("approaching"):
+            return {}
+        if self.coordinator.data["raining"]:
+            # cells all around during a storm: only warn when one is clearly coming soon
+            eta = a.get("eta_min")
+            if not (a.get("clear") and eta is not None and eta <= RAINING_ETA_MAX):
+                return {}
         return a
 
     @property
+    def _a(self) -> dict[str, Any]:
+        a = self._fresh()
+        if a:
+            return a
+        if self._held:
+            # held between frames: no arrival time or countdown, which would go stale
+            return {k: v for k, v in self._held[1].items() if k not in ("eta_min", "arrival")}
+        return {}
+
+    @property
     def is_on(self) -> bool:
-        # Also while it is already raining lightly: the strong part has not arrived yet.
         dbz_now = self.coordinator.data.get("dbz_now")
-        strong_here = dbz_now is not None and dbz_now >= STRONG_DBZ
-        if strong_here:
+        if dbz_now is not None and dbz_now >= STRONG_DBZ:
             self._held = None
             return False
         now = dt_util.utcnow()
-        if self._a.get("approaching"):
-            self._held = (now, dict(self._a))
+        a = self._fresh()
+        if a:
+            self._held = (now, dict(a))
             return True
-        # hold for 20 min so the alert does not flicker between radar frames
-        if self._held and now and (now - self._held[0]).total_seconds() < HOLD_S:
-            return True
-        self._held = None
-        return False
+        if self._held:
+            arrival = self._held[1].get("arrival")
+            expired = (now - self._held[0]).total_seconds() >= HOLD_S
+            if expired or (arrival is not None and now >= arrival):
+                self._held = None  # predicted time passed without the strong rain: drop it
+        return self._held is not None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
