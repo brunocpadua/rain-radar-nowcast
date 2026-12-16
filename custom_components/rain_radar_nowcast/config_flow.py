@@ -18,25 +18,31 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
 )
 
 from .const import (
     CONF_ALERT,
     CONF_BASEMAP,
     CONF_HORIZON,
+    CONF_LANGUAGE,
     CONF_RADIUS,
     CONF_THRESHOLD,
     DEFAULT_ALERT,
     DEFAULT_BASEMAP,
     DEFAULT_HORIZON,
+    DEFAULT_LANGUAGE,
     DEFAULT_NAME,
     DEFAULT_RADIUS,
     DEFAULT_THRESHOLD,
     DOMAIN,
+    IMAGE_LANGUAGES,
 )
 from .radar import INDEX_URL
 
-OPTION_KEYS = (CONF_RADIUS, CONF_THRESHOLD, CONF_HORIZON, CONF_ALERT, CONF_BASEMAP)
+OPTION_KEYS = (CONF_RADIUS, CONF_THRESHOLD, CONF_HORIZON, CONF_ALERT, CONF_BASEMAP, CONF_LANGUAGE)
 INT_KEYS = (CONF_RADIUS, CONF_THRESHOLD, CONF_HORIZON, CONF_ALERT)
 
 
@@ -54,6 +60,13 @@ def _options_schema(values: dict[str, Any]) -> dict[Any, Any]:
         vol.Required(CONF_HORIZON, default=values.get(CONF_HORIZON, DEFAULT_HORIZON)): _number(30, 180, 10, "min"),
         vol.Required(CONF_ALERT, default=values.get(CONF_ALERT, DEFAULT_ALERT)): _number(5, 120, 5, "min"),
         vol.Required(CONF_BASEMAP, default=values.get(CONF_BASEMAP, DEFAULT_BASEMAP)): BooleanSelector(),
+        vol.Required(CONF_LANGUAGE, default=values.get(CONF_LANGUAGE, DEFAULT_LANGUAGE)): SelectSelector(
+            SelectSelectorConfig(
+                options=list(IMAGE_LANGUAGES),
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_LANGUAGE,
+            )
+        ),
     }
 
 

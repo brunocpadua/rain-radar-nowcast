@@ -13,6 +13,7 @@ CONF_THRESHOLD = "threshold_dbz"
 CONF_HORIZON = "horizon_minutes"
 CONF_ALERT = "alert_minutes"
 CONF_BASEMAP = "basemap"
+CONF_LANGUAGE = "image_language"
 
 DEFAULT_NAME = "Rain radar"
 DEFAULT_RADIUS = 150
@@ -20,6 +21,8 @@ DEFAULT_THRESHOLD = 20
 DEFAULT_HORIZON = 120
 DEFAULT_ALERT = 30
 DEFAULT_BASEMAP = True
+DEFAULT_LANGUAGE = "auto"
+IMAGE_LANGUAGES = ("auto", "en", "pt")
 
 UPDATE_INTERVAL = timedelta(minutes=5)
 STALE_DATA_MAX = timedelta(minutes=45)

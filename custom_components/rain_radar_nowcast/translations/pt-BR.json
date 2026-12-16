@@ -11,7 +11,8 @@
           "threshold_dbz": "Limite de chuva",
           "horizon_minutes": "Horizonte da previsão",
           "alert_minutes": "Janela de alerta",
-          "basemap": "Mostrar mapa"
+          "basemap": "Mostrar mapa",
+          "image_language": "Idioma da imagem"
         },
         "data_description": {
           "name": "Nome do dispositivo e das entidades.",
@@ -20,7 +21,8 @@
           "threshold_dbz": "Refletividade considerada chuva. 20 dBZ é chuva fraca (~0,6 mm/h); aumente para ignorar garoa.",
           "horizon_minutes": "Até quanto tempo à frente projetar. A precisão cai depois de ~60 minutos.",
           "alert_minutes": "'Chuva prevista' liga quando a chuva deve chegar dentro desse tempo.",
-          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar."
+          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar.",
+          "image_language": "Idioma do texto desenhado nas imagens do radar. Automático segue o idioma do sistema do Home Assistant."
         }
       }
     },
@@ -40,14 +42,16 @@
           "threshold_dbz": "Limite de chuva",
           "horizon_minutes": "Horizonte da previsão",
           "alert_minutes": "Janela de alerta",
-          "basemap": "Mostrar mapa"
+          "basemap": "Mostrar mapa",
+          "image_language": "Idioma da imagem"
         },
         "data_description": {
           "radius_km": "Até que distância procurar chuva (50-300 km).",
           "threshold_dbz": "Refletividade considerada chuva. 20 dBZ é chuva fraca (~0,6 mm/h); aumente para ignorar garoa.",
           "horizon_minutes": "Até quanto tempo à frente projetar. A precisão cai depois de ~60 minutos.",
           "alert_minutes": "'Chuva prevista' liga quando a chuva deve chegar dentro desse tempo.",
-          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar."
+          "basemap": "Desenhar o mapa do OpenStreetMap atrás do radar.",
+          "image_language": "Idioma do texto desenhado nas imagens do radar. Automático segue o idioma do sistema do Home Assistant."
         }
       }
     }
@@ -131,6 +135,15 @@
       },
       "radar_loop": {
         "name": "Radar animado"
+      }
+    }
+  },
+  "selector": {
+    "image_language": {
+      "options": {
+        "auto": "Automático (idioma do sistema)",
+        "en": "Inglês",
+        "pt": "Português"
       }
     }
   }

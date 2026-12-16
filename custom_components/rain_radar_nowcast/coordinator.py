@@ -16,11 +16,13 @@ from .const import (
     CONF_ALERT,
     CONF_BASEMAP,
     CONF_HORIZON,
+    CONF_LANGUAGE,
     CONF_RADIUS,
     CONF_THRESHOLD,
     DEFAULT_ALERT,
     DEFAULT_BASEMAP,
     DEFAULT_HORIZON,
+    DEFAULT_LANGUAGE,
     DEFAULT_RADIUS,
     DEFAULT_THRESHOLD,
     DOMAIN,
@@ -58,6 +60,8 @@ class RainRadarCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.horizon = int(entry_option(entry, CONF_HORIZON, DEFAULT_HORIZON))
         self.alert_minutes = int(entry_option(entry, CONF_ALERT, DEFAULT_ALERT))
         self.use_basemap = bool(entry_option(entry, CONF_BASEMAP, DEFAULT_BASEMAP))
+        lang = entry_option(entry, CONF_LANGUAGE, DEFAULT_LANGUAGE)
+        self.image_language = hass.config.language if lang in (None, "", "auto") else lang
         self._fetcher: Fetcher | None = None
         self.image_png: bytes | None = None
         self.image_gif: bytes | None = None
@@ -90,10 +94,10 @@ class RainRadarCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         try:
             self.image_png = await self.hass.async_add_executor_job(
-                lambda: render(frames, self.grid, result, basemap, tz, animated=False, language=self.hass.config.language)
+                lambda: render(frames, self.grid, result, basemap, tz, animated=False, language=self.image_language)
             )
             self.image_gif = await self.hass.async_add_executor_job(
-                lambda: render(frames, self.grid, result, basemap, tz, animated=True, language=self.hass.config.language)
+                lambda: render(frames, self.grid, result, basemap, tz, animated=True, language=self.image_language)
             )
         except Exception:  # noqa: BLE001 - images are optional, sensors must still update
             LOGGER.exception("Could not render the radar image")

@@ -14,7 +14,7 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 - Speed and direction the rain is moving.
 - **Radar** (PNG) and **Radar loop** (GIF: past two hours plus a 30-minute projection) camera entities, with your location, distance rings and a motion arrow.
 - Any location: pick it on a map during setup. Add the integration again to watch more places.
-- Image labels follow your Home Assistant language (English and Portuguese so far; others fall back to English).
+- Image labels in English or Portuguese, following the system language or set per location.
 - No account or API key.
 
 ## Installation
@@ -39,6 +39,7 @@ Copy `custom_components/rain_radar_nowcast` into your `config/custom_components`
 | Forecast horizon | 120 min | How far ahead to project. |
 | Alert window | 30 min | `Rain expected` turns on when rain is due within this time. |
 | Show map | on | OpenStreetMap background behind the radar image. |
+| Image language | Automatic | Language of the text on the radar images. Automatic follows the Home Assistant system language. |
 
 All of them except the location can be changed later under **Configure**.
 
