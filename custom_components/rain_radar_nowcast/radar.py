@@ -441,11 +441,12 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
     best: dict[str, Any] | None = None
     for i in range(8):
         cells = (sector == i) & inside
-        near, area = [], []
+        near, area, sector_area = [], [], []
         for f in use:
             m = cells & (f.dbz >= STRONG_DBZ)
             near.append(float(dist[m].min()) if m.any() else None)
             area.append(float((m & (dist <= NEAR_KM)).sum() * grid.km_per_px**2))
+            sector_area.append(float(m.sum() * grid.km_per_px**2))
         now_km = near[-1]
         if now_km is None:
             continue
@@ -458,14 +459,23 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
         if closing:
             left = now_km / ((old_km - now_km) / minutes)
             if left <= APPROACH_ETA_MAX:
-                eta = int(max(5, round(left / 5) * 5))
+                eta = left  # minutes after the newest frame; made relative to "now" in analyse()
         spreading = now_km <= NEAR_KM and area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
         if not (eta is not None or spreading):
             continue
         m = cells & (use[-1].dbz >= STRONG_DBZ)
         ys, xs = np.nonzero(m)
         k = int(np.argmin(dist[ys, xs]))
+        # intensity: strongest echo in the leading part of the approaching rain
+        lead = cells & (dist <= now_km + 15.0)
+        peak = float(use[-1].dbz[lead].max())
+        # trend of the strong area in this direction, % per 10 minutes
+        a0, a1 = sector_area[0], sector_area[-1]
+        pct = (a1 - a0) / max(a0, 1.0) * 100 / (minutes / 10)
+        trend = "growing" if pct >= GROWING_PCT else "decaying" if pct <= -GROWING_PCT else "steady"
         cand = {
+            "intensity_mm_h": round(dbz_to_mmh(peak), 1),
+            "trend": trend,
             "approaching": True,
             "distance_km": round(now_km, 1),
             "bearing": bearing(xs[k] - grid.hx, ys[k] - grid.hy),
@@ -473,13 +483,25 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
             "eta_min": eta,
             "sector": SECTORS[i],
         }
-        key = (eta if eta is not None else now_km / 1.0)
+        key = eta if eta is not None else now_km
         if best is None or key < best["_key"]:
             best = {**cand, "_key": key}
     if best is None:
-        return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None, "sector": None}
+        return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None,
+                "sector": None, "intensity_mm_h": None, "trend": None}
     best.pop("_key")
     return best
+
+
+def _approach_now(frames: list[Frame], grid: Grid, now: datetime) -> dict[str, Any] | None:
+    a = approach(frames, grid)
+    if not a or a.get("eta_min") is None:
+        return a
+    arrival = frames[-1].time + timedelta(minutes=a["eta_min"])
+    left = (arrival - now).total_seconds() / 60
+    a["arrival"] = arrival
+    a["eta_min"] = int(max(5, round(left / 5) * 5))
+    return a
 
 
 def analyse(
@@ -610,7 +632,7 @@ def analyse(
         "cell_trend": cell["verdict"] if cell else None,
         "cell": cell,
         "dissipates_before_arrival": dissipates,
-        "approach": approach(frames, grid),
+        "approach": _approach_now(frames, grid, now),
         "heading": heading,
         "confidence": confidence,
         "motion_px_min": (vx, vy),

@@ -93,4 +93,7 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
             "bearing": a.get("bearing"),
             "strong_area_km2": a.get("area_km2"),
             "eta_minutes": a.get("eta_min"),
+            "arrival_time": a["arrival"].isoformat() if a.get("arrival") else None,
+            "intensity_mm_h": a.get("intensity_mm_h"),
+            "trend": a.get("trend"),
         }

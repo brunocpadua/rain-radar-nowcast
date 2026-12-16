@@ -229,3 +229,4 @@ def test_approach_ignores_rain_leaving_on_the_other_side():
         frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
     a = radar.approach(frames, g)
     assert a["approaching"] and a["sector"] == "W" and a["eta_min"] is not None
+    assert a["intensity_mm_h"] > 20 and a["trend"] in ("growing", "steady", "decaying")
