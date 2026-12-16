@@ -15,6 +15,9 @@ from typing import Any
 
 import aiohttp
 import numpy as np
+from pathlib import Path
+from functools import lru_cache
+
 from PIL import Image, ImageDraw, ImageFont
 
 from .palette import UNIVERSAL_BLUE
@@ -450,6 +453,7 @@ def analyse(
         "nearest_bearing": None if raining else nearest_deg,
         "coverage_25km": coverage,
         "speed_kmh": round(speed, 0) if motion_ok else None,
+        "motion_ok": motion_ok,
         "arrival_from": arrival_from,
         "heading": heading,
         "confidence": confidence,
@@ -459,7 +463,16 @@ def analyse(
 
 
 # --------------------------------------------------------------------------- rendering
+FONT_FILE = Path(__file__).parent / "fonts" / "DejaVuSans.ttf"
+
+
+@lru_cache(maxsize=8)
 def _font(size: int) -> ImageFont.ImageFont:
+    # Pillow's built-in font has no accented letters (ã, ç, é...), so ship DejaVu Sans.
+    try:
+        return ImageFont.truetype(str(FONT_FILE), size)
+    except OSError:
+        pass
     try:
         return ImageFont.load_default(size=size)
     except TypeError:  # Pillow < 10.1
@@ -547,6 +560,10 @@ def render(
     images = [frame_img(f.image, f.time, text["radar"]) for f in frames]
     vx, vy = result["motion_px_min"]
     step = 10
+    # Forecast frames only make sense when the motion is trusted; otherwise they would
+    # just repeat the last radar image.
+    if not result.get("motion_ok", True):
+        future_steps = 0
     for k in range(1, future_steps + 1):
         t = k * step
         when = frames[-1].time + timedelta(minutes=t)

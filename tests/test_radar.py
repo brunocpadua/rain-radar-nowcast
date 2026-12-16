@@ -152,3 +152,16 @@ def test_low_confidence_motion_is_ignored():
     res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=180)
     if res["confidence"] < radar.MIN_CONFIDENCE:
         assert res["minutes_to_rain"] is None and res["heading"] is None and res["speed_kmh"] is None
+
+
+def test_no_forecast_frames_without_motion():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=180)
+    from datetime import timezone
+    from PIL import Image
+    import io
+    n_ok = Image.open(io.BytesIO(radar.render(frames, g, res, None, timezone.utc, animated=True))).n_frames
+    res["motion_ok"] = False
+    n_bad = Image.open(io.BytesIO(radar.render(frames, g, res, None, timezone.utc, animated=True))).n_frames
+    assert n_bad == n_ok - 3

@@ -87,6 +87,8 @@ Your coordinates never leave Home Assistant. Radar and map data are requested as
 
 ## Credits
 
+- Text on the images uses [DejaVu Sans](https://dejavu-fonts.github.io/) (Bitstream Vera license, included in `fonts/`).
+
 Weather data by [RainViewer](https://www.rainviewer.com). Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
 ## License
