@@ -26,6 +26,8 @@ TILE = 256
 EARTH_KM = 40075.016686
 NO_ECHO = -32.0
 MAX_SPEED_KMH = 150.0
+# Below this motion confidence the vector is not trusted: rain is assumed to stay put.
+MIN_CONFIDENCE = 0.3
 
 # Colour lookup: packed RGBA uint32 -> dBZ
 _KEYS = np.array([int(k, 16) for k in UNIVERSAL_BLUE], dtype=np.uint32)
@@ -358,6 +360,11 @@ def analyse(
     last = frames[-1]
     age = max(0.0, (now - last.time).total_seconds() / 60)
     vx, vy, confidence = estimate_motion(frames, grid, threshold)
+    motion_ok = confidence >= MIN_CONFIDENCE
+    if not motion_ok:
+        # Too few echoes or inconsistent estimates: do not move the rain at all, so no
+        # arrival time is invented from a bogus vector.
+        vx = vy = 0.0
     trend = intensity_trend(frames, grid, threshold, vx, vy)
 
     dbz_now = _sample(last.dbz, grid.hx, grid.hy, 1.5)
@@ -422,7 +429,11 @@ def analyse(
     coverage = round(float(wet[near].mean() * 100), 1)
 
     speed = math.hypot(vx, vy) * grid.km_per_px * 60
-    heading = bearing(vx, vy) if speed >= 2 else None
+    heading = bearing(vx, vy) if motion_ok and speed >= 2 else None
+    # Where the rain that will arrive is right now, seen from the location.
+    arrival_from = None
+    if not raining and minutes_to_rain is not None and heading is not None:
+        arrival_from = bearing(-vx, -vy)
     return {
         "radar_time": last.time,
         "radar_age_min": round(age, 1),
@@ -438,7 +449,8 @@ def analyse(
         "nearest_km": 0.0 if raining else nearest_km,
         "nearest_bearing": None if raining else nearest_deg,
         "coverage_25km": coverage,
-        "speed_kmh": round(speed, 0),
+        "speed_kmh": round(speed, 0) if motion_ok else None,
+        "arrival_from": arrival_from,
         "heading": heading,
         "confidence": confidence,
         "motion_px_min": (vx, vy),

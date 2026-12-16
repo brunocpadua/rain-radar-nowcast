@@ -119,6 +119,19 @@
       },
       "rain_end": {
         "name": "Chuva para às"
+      },
+      "arrival_direction": {
+        "name": "Chuva prevista vem do",
+        "state": {
+          "N": "Norte",
+          "NE": "Nordeste",
+          "E": "Leste",
+          "SE": "Sudeste",
+          "S": "Sul",
+          "SW": "Sudoeste",
+          "W": "Oeste",
+          "NW": "Noroeste"
+        }
       }
     },
     "binary_sensor": {

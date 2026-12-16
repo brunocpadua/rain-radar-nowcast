@@ -73,6 +73,7 @@ def test_motion_and_arrival():
     # leading edge is ~60-12 px away at 0.5 px/min: ~90 min, minus sampling radius
     assert 60 <= res["minutes_to_rain"] <= 110
     assert res["nearest_bearing"] == 270  # rain lies to the west
+    assert res["arrival_from"] == 270  # and the arriving rain comes from the west
 
 
 def test_rain_moving_away():
@@ -136,3 +137,18 @@ def test_labels():
     assert radar.labels("pt-BR")["raining"] == "chovendo agora"
     assert radar.labels("de")["raining"] == "raining now"
     assert radar.labels(None)["no_rain"] == "no rain expected"
+
+
+def test_low_confidence_motion_is_ignored():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0)
+    # scramble: the cell jumps around between frames, so the estimates disagree
+    import random
+    random.seed(1)
+    for f in frames:
+        f.dbz[:] = radar.NO_ECHO
+        x, y = int(g.hx - 70 + random.randint(-40, 40)), int(g.hy + random.randint(-40, 40))
+        f.dbz[y - 8 : y + 8, x - 8 : x + 8] = 40
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=180)
+    if res["confidence"] < radar.MIN_CONFIDENCE:
+        assert res["minutes_to_rain"] is None and res["heading"] is None and res["speed_kmh"] is None

@@ -119,6 +119,19 @@
       },
       "rain_end": {
         "name": "Rain stops at"
+      },
+      "arrival_direction": {
+        "name": "Arriving rain comes from",
+        "state": {
+          "N": "North",
+          "NE": "Northeast",
+          "E": "East",
+          "SE": "Southeast",
+          "S": "South",
+          "SW": "Southwest",
+          "W": "West",
+          "NW": "Northwest"
+        }
       }
     },
     "binary_sensor": {

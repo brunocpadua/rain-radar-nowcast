@@ -10,7 +10,7 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 - **Minutes until the rain stops** and the clock time it stops, while it is raining.
 - **Raining now** and **Rain expected** (within a window you choose) binary sensors.
 - Rain intensity now, on arrival (strongest in the first 30 minutes of rain) and the forecast maximum, in mm/h.
-- Distance and direction of the nearest rain, and how much of the area within 25 km is wet.
+- Distance and direction of the nearest rain, the direction the arriving rain comes from, and how much of the area within 25 km is wet.
 - Speed and direction the rain is moving.
 - **Radar** (PNG) and **Radar loop** (GIF: past two hours plus a 30-minute projection) camera entities, with your location, distance rings and a motion arrow.
 - Any location: pick it on a map during setup. Add the integration again to watch more places.
@@ -64,7 +64,7 @@ automation:
 
 1. RainViewer publishes a radar composite every 10 minutes. The integration downloads the frames covering the chosen radius at zoom level 7 (about 1 km per pixel near the equator).
 2. Each pixel's colour is converted back to reflectivity (dBZ) using RainViewer's published colour table, and then to rain rate with the Marshall–Palmer relation (Z = 200 R^1.6).
-3. Phase correlation between several pairs of recent frames gives the motion of the rain field. The median of those estimates is used, and their spread becomes the motion confidence.
+3. Phase correlation between several pairs of recent frames gives the motion of the rain field. The median of those estimates is used, and their spread becomes the motion confidence. Below 30 % confidence (too little rain on the map, or estimates that disagree) the motion is ignored, so no arrival time is invented.
 4. The mean strength of the rain near the location is compared with the same rain about 30 minutes earlier. If it is weakening, that trend is continued, which keeps the rain-end estimate from running long.
 5. The newest frame is moved along that vector in 5-minute steps, and the reflectivity that would sit over your location is read at each step. The search radius grows with lead time to allow for uncertainty.
 

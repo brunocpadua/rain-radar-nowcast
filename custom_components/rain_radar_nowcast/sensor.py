@@ -108,6 +108,13 @@ SENSORS: tuple[RadarSensorDescription, ...] = (
         attrs=lambda d: {"bearing": d["nearest_bearing"]},
     ),
     RadarSensorDescription(
+        key="arrival_direction",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(COMPASS),
+        value=lambda d: compass(d["arrival_from"]),
+        attrs=lambda d: {"bearing": d["arrival_from"]},
+    ),
+    RadarSensorDescription(
         key="rain_coverage",
         native_unit_of_measurement="%",
         state_class=SensorStateClass.MEASUREMENT,
