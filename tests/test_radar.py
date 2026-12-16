@@ -215,3 +215,17 @@ def test_no_invented_arrival_without_motion():
     res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
     if not res["motion_ok"]:
         assert res["minutes_to_rain"] is None
+
+
+def test_approach_ignores_rain_leaving_on_the_other_side():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, (west, east) in enumerate(((58, 8), (48, 8), (43, 22), (37, 22))):
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        xw = int(g.hx - west / g.km_per_px); xe = int(g.hx + east / g.km_per_px)
+        d[int(g.hy) - 4 : int(g.hy) + 4, xw - 6 : xw] = 45
+        d[int(g.hy) - 4 : int(g.hy) + 4, xe : xe + 6] = 45
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    a = radar.approach(frames, g)
+    assert a["approaching"] and a["sector"] == "W" and a["eta_min"] is not None

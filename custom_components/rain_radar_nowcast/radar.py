@@ -416,46 +416,70 @@ def cell_trend(
 # grow towards a place (new cells forming on one side) while each cell drifts elsewhere,
 # so the advection forecast misses them.
 STRONG_DBZ = 35.0
-APPROACH_KM = 25.0
-APPROACH_AREA_KM = 30.0
+APPROACH_KM = 60.0  # how far out strong rain is followed, per direction
+APPROACH_ETA_MAX = 60  # only alert for rain expected within this many minutes
+NEAR_KM = 20.0  # strong rain this close that is spreading also counts
+SECTORS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
 def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
-    """Nearest strong rain and whether it is closing in over the last ~20 minutes."""
-    use = frames[-3:]
+    """Strong rain closing in, followed separately in 8 directions over ~30 minutes.
+
+    Independent of the motion vector: convective systems often advance towards a
+    place while each cell drifts elsewhere, and rain leaving on one side must not
+    hide rain arriving from another.
+    """
+    use = frames[-4:]
     if len(use) < 2:
         return None
     yy, xx = np.ogrid[: grid.size, : grid.size]
-    dist = np.hypot(xx - grid.hx, yy - grid.hy) * grid.km_per_px
-    near, area = [], []
-    for f in use:
-        strong = f.dbz >= STRONG_DBZ
-        near.append(float(dist[strong].min()) if strong.any() else None)
-        area.append(float((strong & (dist <= APPROACH_AREA_KM)).sum() * grid.km_per_px**2))
-    now_km, old_km = near[-1], near[0]
-    if now_km is None:
-        return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0.0, "eta_min": None}
-    ys, xs = np.nonzero(use[-1].dbz >= STRONG_DBZ)
-    i = int(np.argmin(np.hypot(xs - grid.hx, ys - grid.hy)))
+    dx, dy = xx - grid.hx, yy - grid.hy
+    dist = np.hypot(dx, dy) * grid.km_per_px
+    sector = (((np.degrees(np.arctan2(dx, -dy)) + 360 + 22.5) % 360) // 45).astype(int)
+    inside = dist <= APPROACH_KM
     minutes = max((use[-1].time - use[0].time).total_seconds() / 60, 1.0)
-    closing = old_km is not None and old_km - now_km >= 2.0
-    growing = area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
-    large = area[-1] >= 100
-    approaching = now_km <= APPROACH_KM and (closing or growing or large)
-    eta = None
-    if approaching and closing:
-        rate = (old_km - now_km) / minutes  # km per minute
-        minutes_left = now_km / rate
-        # Slow or erratic closing makes long estimates meaningless: only report up to 1 h.
-        if minutes_left <= 60:
-            eta = int(max(5, round(minutes_left / 5) * 5))
-    return {
-        "approaching": approaching,
-        "distance_km": round(now_km, 1),
-        "bearing": bearing(xs[i] - grid.hx, ys[i] - grid.hy),
-        "area_km2": round(area[-1]),
-        "eta_min": eta,
-    }
+    best: dict[str, Any] | None = None
+    for i in range(8):
+        cells = (sector == i) & inside
+        near, area = [], []
+        for f in use:
+            m = cells & (f.dbz >= STRONG_DBZ)
+            near.append(float(dist[m].min()) if m.any() else None)
+            area.append(float((m & (dist <= NEAR_KM)).sum() * grid.km_per_px**2))
+        now_km = near[-1]
+        if now_km is None:
+            continue
+        seen = [d for d in near if d is not None]
+        old_km = seen[0]
+        # consistently closing: overall at least 3 km nearer, never jumping back out
+        steps = [b - a for a, b in zip(seen, seen[1:])]
+        closing = len(seen) >= 2 and old_km - now_km >= 3.0 and all(st <= 3.0 for st in steps)
+        eta = None
+        if closing:
+            left = now_km / ((old_km - now_km) / minutes)
+            if left <= APPROACH_ETA_MAX:
+                eta = int(max(5, round(left / 5) * 5))
+        spreading = now_km <= NEAR_KM and area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
+        if not (eta is not None or spreading):
+            continue
+        m = cells & (use[-1].dbz >= STRONG_DBZ)
+        ys, xs = np.nonzero(m)
+        k = int(np.argmin(dist[ys, xs]))
+        cand = {
+            "approaching": True,
+            "distance_km": round(now_km, 1),
+            "bearing": bearing(xs[k] - grid.hx, ys[k] - grid.hy),
+            "area_km2": round(area[-1]),
+            "eta_min": eta,
+            "sector": SECTORS[i],
+        }
+        key = (eta if eta is not None else now_km / 1.0)
+        if best is None or key < best["_key"]:
+            best = {**cand, "_key": key}
+    if best is None:
+        return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None, "sector": None}
+    best.pop("_key")
+    return best
 
 
 def analyse(
