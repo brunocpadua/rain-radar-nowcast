@@ -13,7 +13,7 @@ class RainRadarEntity(CoordinatorEntity[RainRadarCoordinator]):
     """Common device info and naming."""
 
     _attr_has_entity_name = True
-    _attr_attribution = "Radar data: RainViewer; map: OpenStreetMap contributors"
+    _attr_attribution = "Weather data by RainViewer (rainviewer.com); map (c) OpenStreetMap contributors"
 
     def __init__(self, coordinator: RainRadarCoordinator, key: str) -> None:
         super().__init__(coordinator)

@@ -106,6 +106,15 @@
       },
       "motion_confidence": {
         "name": "Motion confidence"
+      },
+      "rain_start": {
+        "name": "Rain starts at"
+      },
+      "minutes_to_stop": {
+        "name": "Minutes until rain stops"
+      },
+      "rain_end": {
+        "name": "Rain stops at"
       }
     },
     "binary_sensor": {

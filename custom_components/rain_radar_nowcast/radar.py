@@ -290,6 +290,34 @@ def compass(deg: float | None) -> str | None:
     return COMPASS[int((deg + 22.5) // 45) % 8]
 
 
+def intensity_trend(frames: list[Frame], grid: Grid, threshold: float, vx: float, vy: float) -> float:
+    """dBZ change per minute of the rain moving over the location (negative = weakening).
+
+    Compares the mean reflectivity of the echoes within 40 km of the location in the
+    newest frame with the same, motion-shifted, area about 30 minutes earlier. Only
+    weakening is returned: growth is too erratic to extrapolate.
+    """
+    if len(frames) < 4:
+        return 0.0
+    new, old = frames[-1], frames[-4]
+    minutes = (new.time - old.time).total_seconds() / 60
+    if minutes <= 0:
+        return 0.0
+    r = int(40 / grid.km_per_px)
+    cy, cx = int(grid.hy), int(grid.hx)
+    sx, sy = int(round(vx * minutes)), int(round(vy * minutes))
+    h, w = new.dbz.shape
+    y0, y1, x0, x1 = cy - r, cy + r + 1, cx - r, cx + r + 1
+    if min(y0, x0, y0 - sy, x0 - sx) < 0 or max(y1, y1 - sy) > h or max(x1, x1 - sx) > w:
+        return 0.0
+    a = new.dbz[y0:y1, x0:x1]
+    b = old.dbz[y0 - sy : y1 - sy, x0 - sx : x1 - sx]
+    wa, wb = a[a >= threshold], b[b >= threshold]
+    if wa.size < 20 or wb.size < 20:
+        return 0.0
+    return min(0.0, float(wa.mean() - wb.mean()) / minutes)
+
+
 def analyse(
     frames: list[Frame],
     grid: Grid,
@@ -303,6 +331,7 @@ def analyse(
     last = frames[-1]
     age = max(0.0, (now - last.time).total_seconds() / 60)
     vx, vy, confidence = estimate_motion(frames, grid, threshold)
+    trend = intensity_trend(frames, grid, threshold, vx, vy)
 
     dbz_now = _sample(last.dbz, grid.hx, grid.hy, 1.5)
     # The newest frame is already some minutes old: move it forward to "now".
@@ -312,10 +341,22 @@ def analyse(
     forecast: list[dict[str, Any]] = []
     minutes_to_rain: int | None = 0 if raining else None
     arrival_dbz = max(dbz_now, dbz_now_adv) if raining else NO_ECHO
+    minutes_to_stop: int | None = None
+    dry_run = 0
     for m in range(step_min, horizon_min + 1, step_min):
         t = age + m
         radius = 1.5 + t / 20.0  # uncertainty grows with lead time
         d = _sample(last.dbz, grid.hx - vx * t, grid.hy - vy * t, radius)
+        if d > NO_ECHO:
+            d += trend * t
+        if raining and minutes_to_stop is None:
+            # For the end of the rain use a tight footprint: the widened one above
+            # deliberately errs towards "still raining".
+            core = _sample(last.dbz, grid.hx - vx * t, grid.hy - vy * t, 1.5)
+            core = core + trend * t if core > NO_ECHO else core
+            dry_run = dry_run + 1 if core < threshold else 0
+            if dry_run >= 2:
+                minutes_to_stop = m - step_min
         forecast.append(
             {
                 "datetime": (now + timedelta(minutes=m)).isoformat(),
@@ -350,6 +391,8 @@ def analyse(
         "dbz_now": None if dbz_now <= NO_ECHO else round(dbz_now, 1),
         "intensity_now": dbz_to_mmh(dbz_now) if dbz_now >= threshold else 0.0,
         "minutes_to_rain": minutes_to_rain,
+        "minutes_to_stop": minutes_to_stop,
+        "trend_dbz_10min": round(trend * 10, 1),
         "arrival_intensity": dbz_to_mmh(arrival_dbz) if minutes_to_rain is not None else None,
         "max_intensity": max((f["intensity"] for f in forecast), default=0.0),
         "nearest_km": 0.0 if raining else nearest_km,
@@ -408,7 +451,7 @@ def _decorate(
     draw.rectangle((0, 0, out_size, bar), fill=(255, 255, 255, 215))
     draw.text((6, 4), title, fill=(0, 0, 0, 255), font=font)
     draw.rectangle((0, out_size - bar, out_size, out_size), fill=(255, 255, 255, 190))
-    draw.text((6, out_size - bar + 4), "Radar: RainViewer | Map: (c) OpenStreetMap contributors", fill=(60, 60, 60, 255), font=font)
+    draw.text((6, out_size - bar + 4), "Weather data by RainViewer | Map (c) OpenStreetMap contributors", fill=(60, 60, 60, 255), font=font)
     return img
 
 
@@ -431,7 +474,8 @@ def render(
 
     def eta_text() -> str:
         if result["raining"]:
-            return "raining now"
+            stop = result["minutes_to_stop"]
+            return f"raining, stops in ~{stop} min" if stop is not None else "raining now"
         m = result["minutes_to_rain"]
         return f"rain in ~{m} min" if m is not None else "no rain expected"
 

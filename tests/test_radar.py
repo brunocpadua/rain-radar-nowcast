@@ -96,3 +96,22 @@ def test_render():
     png = radar.render(frames, g, res, None, timezone.utc, animated=False)
     gif = radar.render(frames, g, res, None, timezone.utc, animated=True)
     assert png[:4] == b"\x89PNG" and gif[:3] == b"GIF"
+
+
+def test_rain_stops():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    # a 24 px wide cell centred 5 px west of the location, moving east at 0.5 px/min
+    frames = _frames(g, g.hx - 5 - 25, g.hy, 0.5, 0.0, size=12)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
+    assert res["raining"]
+    # trailing edge is ~17 px behind: about 30-40 minutes
+    assert res["minutes_to_stop"] is not None and 20 <= res["minutes_to_stop"] <= 50
+
+
+def test_weakening_trend():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx - 30, g.hy, 0.0, 0.0, size=20)
+    for k, f in enumerate(frames):
+        f.dbz[f.dbz > radar.NO_ECHO] = 45 - 3 * k  # -3 dBZ every 10 min
+    tr = radar.intensity_trend(frames, g, 20, 0.0, 0.0)
+    assert -0.4 < tr < -0.2

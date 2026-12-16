@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -15,6 +16,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import DEGREE, EntityCategory, UnitOfLength, UnitOfSpeed, UnitOfTime, UnitOfVolumetricFlux
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import RainRadarConfigEntry, RainRadarCoordinator
 from .entity import RainRadarEntity
@@ -25,6 +27,13 @@ from .radar import COMPASS, compass
 class RadarSensorDescription(SensorEntityDescription):
     value: Callable[[dict[str, Any]], Any]
     attrs: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+
+def _at(minutes: int | None) -> Any:
+    """Clock time ``minutes`` from now, rounded to the minute."""
+    if minutes is None:
+        return None
+    return (dt_util.utcnow() + timedelta(minutes=minutes)).replace(second=0, microsecond=0)
 
 
 def _forecast_attrs(d: dict[str, Any]) -> dict[str, Any]:
@@ -42,6 +51,23 @@ SENSORS: tuple[RadarSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.MINUTES,
         value=lambda d: d["minutes_to_rain"],
         attrs=_forecast_attrs,
+    ),
+    RadarSensorDescription(
+        key="rain_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda d: None if d["raining"] else _at(d["minutes_to_rain"]),
+    ),
+    RadarSensorDescription(
+        key="minutes_to_stop",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value=lambda d: d["minutes_to_stop"] if d["raining"] else None,
+        attrs=lambda d: {"trend_dbz_per_10min": d["trend_dbz_10min"]},
+    ),
+    RadarSensorDescription(
+        key="rain_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda d: _at(d["minutes_to_stop"]) if d["raining"] else None,
     ),
     RadarSensorDescription(
         key="intensity_now",
