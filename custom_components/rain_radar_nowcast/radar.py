@@ -350,6 +350,68 @@ def intensity_trend(frames: list[Frame], grid: Grid, threshold: float, vx: float
     return min(0.0, float(wa.mean() - wb.mean()) / minutes)
 
 
+# Cell life cycle: how the rain that is about to arrive has been changing.
+CELL_RADIUS_KM = 20.0      # window around the arriving rain
+CELL_MIN_PIXELS = 15       # smaller than this is noise
+GROWING_PCT = 15.0         # area change per 10 min that counts as growing / decaying
+GROWING_DBZ = 1.5          # or mean reflectivity change per 10 min
+
+
+def cell_trend(
+    frames: list[Frame], grid: Grid, threshold: float, vx: float, vy: float, x: float, y: float
+) -> dict[str, Any] | None:
+    """Life cycle of the rain around (x, y) in the newest frame.
+
+    The same window is followed back through older frames along the motion vector, and
+    a straight line is fitted to its wet area and mean reflectivity over the last 30-60
+    minutes. Returns area change (% per 10 min), reflectivity change (dBZ per 10 min),
+    a verdict (growing / steady / decaying) and, when decaying, the minutes until the
+    wet area would reach zero.
+    """
+    use = frames[-6:]
+    if len(use) < 3:
+        return None
+    r = int(CELL_RADIUS_KM / grid.km_per_px)
+    t_new = use[-1].time
+    ts, areas, means = [], [], []
+    h, w = use[-1].dbz.shape
+    for f in use:
+        dt = (f.time - t_new).total_seconds() / 60  # <= 0
+        cx, cy = int(round(x + vx * dt)), int(round(y + vy * dt))
+        y0, y1, x0, x1 = max(cy - r, 0), min(cy + r + 1, h), max(cx - r, 0), min(cx + r + 1, w)
+        if y1 - y0 < r or x1 - x0 < r:
+            continue
+        win = f.dbz[y0:y1, x0:x1]
+        wet = win[win >= threshold]
+        ts.append(dt)
+        areas.append(float(wet.size))
+        means.append(float(wet.mean()) if wet.size else float(threshold))
+    if len(ts) < 3 or max(areas) < CELL_MIN_PIXELS:
+        return None
+    t = np.array(ts)
+    a_slope = float(np.polyfit(t, np.array(areas), 1)[0])  # pixels per minute
+    m_slope = float(np.polyfit(t, np.array(means), 1)[0])  # dBZ per minute
+    ref_area = max(float(np.mean(areas)), 1.0)
+    area_pct = a_slope * 10 / ref_area * 100
+    dbz_10 = m_slope * 10
+    if area_pct >= GROWING_PCT or (dbz_10 >= GROWING_DBZ and area_pct > -GROWING_PCT):
+        verdict = "growing"
+    elif area_pct <= -GROWING_PCT or (dbz_10 <= -GROWING_DBZ and area_pct < GROWING_PCT):
+        verdict = "decaying"
+    else:
+        verdict = "steady"
+    lifetime = None
+    if verdict == "decaying" and a_slope < 0:
+        lifetime = max(0.0, areas[-1] / -a_slope)
+    return {
+        "verdict": verdict,
+        "area_pct_10min": round(area_pct, 0),
+        "dbz_10min": round(dbz_10, 1),
+        "lifetime_min": None if lifetime is None else round(lifetime),
+        "area_km2": round(areas[-1] * grid.km_per_px**2),
+    }
+
+
 def analyse(
     frames: list[Frame],
     grid: Grid,
@@ -431,6 +493,23 @@ def analyse(
     near = np.hypot(xx - grid.hx, yy - grid.hy) * grid.km_per_px <= 25
     coverage = round(float(wet[near].mean() * 100), 1)
 
+    # Life cycle of the rain that is forecast to arrive: where it is now on the map.
+    cell = None
+    dissipates = False
+    if minutes_to_rain is not None and not raining and motion_ok:
+        lead = age + minutes_to_rain
+        cell = cell_trend(frames, grid, threshold, vx, vy, grid.hx - vx * lead, grid.hy - vy * lead)
+        if cell and cell["lifetime_min"] is not None and cell["lifetime_min"] < lead:
+            # Shrinking fast enough to vanish before it gets here.
+            dissipates = True
+    elif raining:
+        cell = cell_trend(frames, grid, threshold, vx, vy, grid.hx - vx * age, grid.hy - vy * age)
+    if dissipates:
+        minutes_to_rain = None
+        arrival_dbz = NO_ECHO
+        for f in forecast:
+            f["dbz"], f["intensity"] = None, 0.0
+
     speed = math.hypot(vx, vy) * grid.km_per_px * 60
     heading = bearing(vx, vy) if motion_ok and speed >= 2 else None
     # Where the rain that will arrive is right now, seen from the location.
@@ -455,6 +534,9 @@ def analyse(
         "speed_kmh": round(speed, 0) if motion_ok else None,
         "motion_ok": motion_ok,
         "arrival_from": arrival_from,
+        "cell_trend": cell["verdict"] if cell else None,
+        "cell": cell,
+        "dissipates_before_arrival": dissipates,
         "heading": heading,
         "confidence": confidence,
         "motion_px_min": (vx, vy),

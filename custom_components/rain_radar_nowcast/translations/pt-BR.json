@@ -132,6 +132,14 @@
           "W": "Oeste",
           "NW": "Noroeste"
         }
+      },
+      "rain_trend": {
+        "name": "Tendência da chuva",
+        "state": {
+          "growing": "Ganhando força",
+          "steady": "Estável",
+          "decaying": "Perdendo força"
+        }
       }
     },
     "binary_sensor": {

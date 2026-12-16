@@ -132,6 +132,14 @@
           "W": "West",
           "NW": "Northwest"
         }
+      },
+      "rain_trend": {
+        "name": "Rain trend",
+        "state": {
+          "growing": "Growing",
+          "steady": "Steady",
+          "decaying": "Weakening"
+        }
       }
     },
     "binary_sensor": {

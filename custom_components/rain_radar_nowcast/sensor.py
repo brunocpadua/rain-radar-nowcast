@@ -115,6 +115,19 @@ SENSORS: tuple[RadarSensorDescription, ...] = (
         attrs=lambda d: {"bearing": d["arrival_from"]},
     ),
     RadarSensorDescription(
+        key="rain_trend",
+        device_class=SensorDeviceClass.ENUM,
+        options=["growing", "steady", "decaying"],
+        value=lambda d: d["cell_trend"],
+        attrs=lambda d: {
+            "area_change_pct_per_10min": (d["cell"] or {}).get("area_pct_10min"),
+            "reflectivity_change_dbz_per_10min": (d["cell"] or {}).get("dbz_10min"),
+            "minutes_until_it_fades": (d["cell"] or {}).get("lifetime_min"),
+            "wet_area_km2": (d["cell"] or {}).get("area_km2"),
+            "fades_before_arrival": d["dissipates_before_arrival"],
+        },
+    ),
+    RadarSensorDescription(
         key="rain_coverage",
         native_unit_of_measurement="%",
         state_class=SensorStateClass.MEASUREMENT,

@@ -165,3 +165,26 @@ def test_no_forecast_frames_without_motion():
     res["motion_ok"] = False
     n_bad = Image.open(io.BytesIO(radar.render(frames, g, res, None, timezone.utc, animated=True))).n_frames
     assert n_bad == n_ok - 3
+
+
+def _cell_frames(g, sizes):
+    frames = []
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i, half in enumerate(sizes):
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x, y = int(g.hx - 60 + 5 * i), int(g.hy)
+        if half:
+            d[y - half : y + half, x - half : x + half] = 35
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    return frames
+
+
+def test_cell_trend_verdicts():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    vx = 0.5  # 5 px per 10 min
+    shrink = radar.cell_trend(_cell_frames(g, [12, 10, 8, 6, 4]), g, 20, vx, 0, g.hx - 60 + 20, g.hy)
+    grow = radar.cell_trend(_cell_frames(g, [4, 6, 8, 10, 12]), g, 20, vx, 0, g.hx - 60 + 20, g.hy)
+    steady = radar.cell_trend(_cell_frames(g, [8, 8, 8, 8, 8]), g, 20, vx, 0, g.hx - 60 + 20, g.hy)
+    assert shrink["verdict"] == "decaying" and shrink["lifetime_min"] is not None
+    assert grow["verdict"] == "growing"
+    assert steady["verdict"] == "steady"
