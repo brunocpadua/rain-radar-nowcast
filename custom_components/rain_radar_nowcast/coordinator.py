@@ -90,10 +90,10 @@ class RainRadarCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tz = dt_util.get_default_time_zone()
         try:
             self.image_png = await self.hass.async_add_executor_job(
-                lambda: render(frames, self.grid, result, basemap, tz, animated=False)
+                lambda: render(frames, self.grid, result, basemap, tz, animated=False, language=self.hass.config.language)
             )
             self.image_gif = await self.hass.async_add_executor_job(
-                lambda: render(frames, self.grid, result, basemap, tz, animated=True)
+                lambda: render(frames, self.grid, result, basemap, tz, animated=True, language=self.hass.config.language)
             )
         except Exception:  # noqa: BLE001 - images are optional, sensors must still update
             LOGGER.exception("Could not render the radar image")

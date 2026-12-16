@@ -115,3 +115,24 @@ def test_weakening_trend():
         f.dbz[f.dbz > radar.NO_ECHO] = 45 - 3 * k  # -3 dBZ every 10 min
     tr = radar.intensity_trend(frames, g, 20, 0.0, 0.0)
     assert -0.4 < tr < -0.2
+
+
+def test_arrival_intensity_is_not_just_the_edge():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0, size=20, dbz=45.0)
+    for f in frames:  # weak 25 dBZ rim around a 45 dBZ core
+        core = f.dbz == 45.0
+        rim = np.zeros_like(core)
+        ys, xs = np.nonzero(core)
+        rim[ys.min() : ys.max() + 1, xs.max() - 1 : xs.max() + 6] = True
+        f.dbz[rim & ~core] = 25.0
+        f.dbz[core] = 45.0
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=180)
+    assert res["minutes_to_rain"] is not None
+    assert res["arrival_intensity"] > 10  # the core, not the 25 dBZ rim
+
+
+def test_labels():
+    assert radar.labels("pt-BR")["raining"] == "chovendo agora"
+    assert radar.labels("de")["raining"] == "raining now"
+    assert radar.labels(None)["no_rain"] == "no rain expected"

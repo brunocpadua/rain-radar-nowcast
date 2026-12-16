@@ -35,6 +35,33 @@ _KEYS, _VALS = _KEYS[_ORDER], _VALS[_ORDER]
 
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
+# Text drawn on the radar images. Add a language by adding a dict here; the key is the
+# first part of Home Assistant's language code ("pt" for "pt-BR").
+LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "raining_stops": "raining, stops in ~{m} min",
+        "raining": "raining now",
+        "rain_in": "rain in ~{m} min",
+        "no_rain": "no rain expected",
+        "radar": "radar",
+        "forecast": "forecast",
+    },
+    "pt": {
+        "raining_stops": "chovendo, para em ~{m} min",
+        "raining": "chovendo agora",
+        "rain_in": "chuva em ~{m} min",
+        "no_rain": "sem chuva prevista",
+        "radar": "radar",
+        "forecast": "previsão",
+    },
+}
+
+
+def labels(language: str | None) -> dict[str, str]:
+    """Labels for a Home Assistant language code, falling back to English."""
+    code = (language or "en").replace("_", "-").split("-")[0].lower()
+    return LABELS.get(code, LABELS["en"])
+
 
 class RadarError(Exception):
     """Raised when radar data cannot be fetched."""
@@ -369,6 +396,19 @@ def analyse(
             minutes_to_rain = m
             arrival_dbz = d
 
+    # "Intensity on arrival": the leading edge is always weak, so report the strongest
+    # rain expected in the first 30 minutes after it starts.
+    if minutes_to_rain is not None:
+        window = [
+            f["dbz"]
+            for f in forecast
+            if f["dbz"] is not None and minutes_to_rain <= f["minutes"] <= minutes_to_rain + 30
+        ]
+        if minutes_to_rain == 0:
+            window.append(max(dbz_now, dbz_now_adv))
+        if window:
+            arrival_dbz = max(arrival_dbz, max(window))
+
     wet = last.dbz >= threshold
     nearest_km = nearest_deg = None
     if wet.any():
@@ -463,6 +503,7 @@ def render(
     tz: Any,
     *,
     animated: bool,
+    language: str | None = "en",
     out_size: int = 600,
     future_steps: int = 3,
 ) -> bytes:
@@ -472,12 +513,14 @@ def render(
     else:
         bg = Image.new("RGBA", (grid.size, grid.size), (236, 236, 236, 255))
 
+    text = labels(language)
+
     def eta_text() -> str:
         if result["raining"]:
             stop = result["minutes_to_stop"]
-            return f"raining, stops in ~{stop} min" if stop is not None else "raining now"
+            return text["raining_stops"].format(m=stop) if stop is not None else text["raining"]
         m = result["minutes_to_rain"]
-        return f"rain in ~{m} min" if m is not None else "no rain expected"
+        return text["rain_in"].format(m=m) if m is not None else text["no_rain"]
 
     def frame_img(img: Image.Image, when: datetime, label: str) -> Image.Image:
         local = when.astimezone(tz)
@@ -489,13 +532,13 @@ def render(
         out.convert("RGB").save(buf, format="PNG", optimize=True)
         return buf.getvalue()
 
-    images = [frame_img(f.image, f.time, "radar") for f in frames]
+    images = [frame_img(f.image, f.time, text["radar"]) for f in frames]
     vx, vy = result["motion_px_min"]
     step = 10
     for k in range(1, future_steps + 1):
         t = k * step
         when = frames[-1].time + timedelta(minutes=t)
-        images.append(frame_img(_shift(frames[-1].image, vx * t, vy * t), when, "forecast"))
+        images.append(frame_img(_shift(frames[-1].image, vx * t, vy * t), when, text["forecast"]))
     images += [images[-1]] * 2
     rgb = [im.convert("RGB").quantize(colors=128, method=Image.Quantize.MEDIANCUT) for im in images]
     buf = io.BytesIO()

@@ -9,11 +9,12 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 - **Minutes until rain**, with a 5-minute forecast in the attributes, and the clock time it starts.
 - **Minutes until the rain stops** and the clock time it stops, while it is raining.
 - **Raining now** and **Rain expected** (within a window you choose) binary sensors.
-- Rain intensity now, on arrival and the forecast maximum, in mm/h.
+- Rain intensity now, on arrival (strongest in the first 30 minutes of rain) and the forecast maximum, in mm/h.
 - Distance and direction of the nearest rain, and how much of the area within 25 km is wet.
 - Speed and direction the rain is moving.
 - **Radar** (PNG) and **Radar loop** (GIF: past two hours plus a 30-minute projection) camera entities, with your location, distance rings and a motion arrow.
 - Any location: pick it on a map during setup. Add the integration again to watch more places.
+- Image labels follow your Home Assistant language (English and Portuguese so far; others fall back to English).
 - No account or API key.
 
 ## Installation
