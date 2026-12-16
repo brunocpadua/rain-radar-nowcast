@@ -445,7 +445,10 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
     eta = None
     if approaching and closing:
         rate = (old_km - now_km) / minutes  # km per minute
-        eta = int(min(90, max(5, round(now_km / rate / 5) * 5)))
+        minutes_left = now_km / rate
+        # Slow or erratic closing makes long estimates meaningless: only report up to 1 h.
+        if minutes_left <= 60:
+            eta = int(max(5, round(minutes_left / 5) * 5))
     return {
         "approaching": approaching,
         "distance_km": round(now_km, 1),

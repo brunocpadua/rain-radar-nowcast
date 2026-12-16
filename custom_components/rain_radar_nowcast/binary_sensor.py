@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import RainRadarConfigEntry, RainRadarCoordinator
 from .entity import RainRadarEntity
-from .radar import compass
+from .radar import STRONG_DBZ, compass
 
 
 async def async_setup_entry(
@@ -61,7 +61,10 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        return bool(self._a.get("approaching")) and not self.coordinator.data["raining"]
+        # Also while it is already raining lightly: the strong part has not arrived yet.
+        dbz_now = self.coordinator.data.get("dbz_now")
+        strong_here = dbz_now is not None and dbz_now >= STRONG_DBZ
+        return bool(self._a.get("approaching")) and not strong_here
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
