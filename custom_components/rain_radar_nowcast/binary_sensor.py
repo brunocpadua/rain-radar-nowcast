@@ -21,7 +21,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: RainRadarConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     c = entry.runtime_data
-    async_add_entities([RainingNow(c), RainExpected(c), StrongRainApproaching(c)])
+    async_add_entities([RainingNow(c), RainExpected(c), RainApproaching(c), StrongRainApproaching(c)])
 
 
 class RainingNow(RainRadarEntity, BinarySensorEntity):
@@ -49,6 +49,39 @@ class RainExpected(RainRadarEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"window_minutes": self.coordinator.alert_minutes}
+
+
+class RainApproaching(RainRadarEntity, BinarySensorEntity):
+    """On when rain is closing in from some direction while it is still dry here.
+
+    Followed per direction, so it also works when the motion estimate has no
+    confidence. Its timing is rough: show where the rain is, not when it arrives.
+    """
+
+    def __init__(self, coordinator: RainRadarCoordinator) -> None:
+        super().__init__(coordinator, "rain_approaching")
+
+    @property
+    def _a(self) -> dict[str, Any]:
+        if self.coordinator.data["raining"]:
+            return {}
+        a = self.coordinator.data.get("rain_approach") or {}
+        return a if a.get("approaching") else {}
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._a)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        a = self._a
+        return {
+            "distance_km": a.get("distance_km"),
+            "direction": compass(a.get("bearing")),
+            "bearing": a.get("bearing"),
+            "rough_eta_minutes": a.get("eta_min"),
+            "trend": a.get("trend"),
+        }
 
 
 class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):

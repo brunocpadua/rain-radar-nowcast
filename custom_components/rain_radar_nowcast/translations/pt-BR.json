@@ -149,6 +149,9 @@
       "rain_expected": {
         "name": "Chuva prevista"
       },
+      "rain_approaching": {
+        "name": "Chuva se aproximando"
+      },
       "strong_rain_approaching": {
         "name": "Chuva forte se aproximando"
       }

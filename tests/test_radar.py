@@ -230,3 +230,33 @@ def test_approach_ignores_rain_leaving_on_the_other_side():
     a = radar.approach(frames, g)
     assert a["approaching"] and a["sector"] == "W" and a["eta_min"] is not None
     assert a["intensity_mm_h"] > 20 and a["trend"] in ("growing", "steady", "decaying")
+
+
+def test_new_cell_popping_up_nearer_is_not_fast_motion():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, off in enumerate((59, None, None, 18)):  # one cell far away, gone, then a new one near
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        if off:
+            x = int(g.hx - off / g.km_per_px)
+            d[int(g.hy) - 2 : int(g.hy) + 2, x - 3 : x] = 45
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    a = radar.approach(frames, g)
+    assert a["eta_min"] is None
+
+
+def test_rain_approaching_for_any_rain():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, off in enumerate((31, 27, 24, 20)):  # light rain closing in from the south
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        y = int(g.hy + off / g.km_per_px)
+        d[y : y + 6, int(g.hx) - 6 : int(g.hx) + 6] = 25
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    assert not radar.approach(frames, g)["approaching"]  # not strong
+    a = radar.approach(frames, g, min_dbz=20, allow_spreading=False)
+    assert a["approaching"] and a["sector"] == "S"
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
+    assert res["rain_approach"]["approaching"]

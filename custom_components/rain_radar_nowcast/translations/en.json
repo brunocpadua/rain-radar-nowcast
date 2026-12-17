@@ -149,6 +149,9 @@
       "rain_expected": {
         "name": "Rain expected"
       },
+      "rain_approaching": {
+        "name": "Rain approaching"
+      },
       "strong_rain_approaching": {
         "name": "Strong rain approaching"
       }

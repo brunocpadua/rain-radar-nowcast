@@ -419,15 +419,26 @@ STRONG_DBZ = 35.0
 APPROACH_KM = 60.0  # how far out strong rain is followed, per direction
 APPROACH_ETA_MAX = 60  # only alert for rain expected within this many minutes
 NEAR_KM = 20.0  # strong rain this close that is spreading also counts
+MAX_JUMP_KM = 25.0  # a bigger step between frames is a different cell, not motion
 SECTORS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
-def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
-    """Strong rain closing in, followed separately in 8 directions over ~30 minutes.
+def approach(
+    frames: list[Frame],
+    grid: Grid,
+    min_dbz: float = STRONG_DBZ,
+    continuous: bool = True,
+    allow_spreading: bool = True,
+) -> dict[str, Any] | None:
+    """Rain of at least min_dbz closing in, followed separately in 8 directions over ~30 minutes.
 
     Independent of the motion vector: convective systems often advance towards a
     place while each cell drifts elsewhere, and rain leaving on one side must not
     hide rain arriving from another.
+
+    With continuous=True "closing in" needs the rain seen in each of the last three
+    frames without jumping more than MAX_JUMP_KM, so a new cell popping up nearer
+    is not mistaken for fast-moving rain.
     """
     use = frames[-4:]
     if len(use) < 2:
@@ -443,7 +454,7 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
         cells = (sector == i) & inside
         near, area, sector_area = [], [], []
         for f in use:
-            m = cells & (f.dbz >= STRONG_DBZ)
+            m = cells & (f.dbz >= min_dbz)
             near.append(float(dist[m].min()) if m.any() else None)
             area.append(float((m & (dist <= NEAR_KM)).sum() * grid.km_per_px**2))
             sector_area.append(float(m.sum() * grid.km_per_px**2))
@@ -455,6 +466,8 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
         # consistently closing: overall at least 3 km nearer, never jumping back out
         steps = [b - a for a, b in zip(seen, seen[1:])]
         closing = len(seen) >= 2 and old_km - now_km >= 3.0 and all(st <= 3.0 for st in steps)
+        if continuous and (len(near) < 3 or any(d is None for d in near[-3:]) or any(abs(st) > MAX_JUMP_KM for st in steps)):
+            closing = False
         # clearly closing: three or more frames, never moving away, at least two real steps in
         clear = len(seen) >= 3 and old_km - now_km >= 3.0 and all(st <= 0.5 for st in steps) and sum(st <= -1.0 for st in steps) >= 2
         eta = None
@@ -462,10 +475,10 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
             left = now_km / ((old_km - now_km) / minutes)
             if left <= APPROACH_ETA_MAX:
                 eta = left  # minutes after the newest frame; made relative to "now" in analyse()
-        spreading = now_km <= NEAR_KM and area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
+        spreading = allow_spreading and now_km <= NEAR_KM and area[-1] >= 50 and area[-1] >= 1.5 * max(area[0], 1.0)
         if not (eta is not None or spreading):
             continue
-        m = cells & (use[-1].dbz >= STRONG_DBZ)
+        m = cells & (use[-1].dbz >= min_dbz)
         ys, xs = np.nonzero(m)
         k = int(np.argmin(dist[ys, xs]))
         # intensity: strongest echo in the leading part of the approaching rain
@@ -496,8 +509,8 @@ def approach(frames: list[Frame], grid: Grid) -> dict[str, Any] | None:
     return best
 
 
-def _approach_now(frames: list[Frame], grid: Grid, now: datetime) -> dict[str, Any] | None:
-    a = approach(frames, grid)
+def _approach_now(frames: list[Frame], grid: Grid, now: datetime, **kw: Any) -> dict[str, Any] | None:
+    a = approach(frames, grid, **kw)
     if not a or a.get("eta_min") is None:
         return a
     arrival = frames[-1].time + timedelta(minutes=a["eta_min"])
@@ -638,6 +651,8 @@ def analyse(
         "cell": cell,
         "dissipates_before_arrival": dissipates,
         "approach": _approach_now(frames, grid, now),
+        # any rain (not only strong) closing in: works when the motion has no confidence
+        "rain_approach": _approach_now(frames, grid, now, min_dbz=threshold, allow_spreading=False),
         "heading": heading,
         "confidence": confidence,
         "motion_px_min": (vx, vy),
