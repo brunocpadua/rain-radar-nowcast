@@ -260,3 +260,17 @@ def test_rain_approaching_for_any_rain():
     assert a["approaching"] and a["sector"] == "S"
     res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
     assert res["rain_approach"]["approaching"]
+
+
+def test_intensity_matches_raining_when_rain_moved_in():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i in range(4):  # rain moving east, its edge just west of the location in the newest frame
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x = int(g.hx - (12 - 3 * i) / g.km_per_px)
+        d[int(g.hy) - 15 : int(g.hy) + 15, x - 25 : x] = 30
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    res = radar.analyse(frames, g, now=frames[-1].time + timedelta(minutes=15), threshold=20, horizon_min=120)
+    if res["raining"]:
+        assert res["intensity_now"] > 0

@@ -545,7 +545,8 @@ def analyse(
     dbz_now = _sample(last.dbz, grid.hx, grid.hy, 1.5)
     # The newest frame is already some minutes old: move it forward to "now".
     dbz_now_adv = _sample(last.dbz, grid.hx - vx * age, grid.hy - vy * age, 1.5)
-    raining = max(dbz_now, dbz_now_adv) >= threshold
+    here_dbz = max(dbz_now, dbz_now_adv)
+    raining = here_dbz >= threshold
 
     forecast: list[dict[str, Any]] = []
     minutes_to_rain: int | None = 0 if raining else None
@@ -634,8 +635,10 @@ def analyse(
         "radar_age_min": round(age, 1),
         "frames": len(frames),
         "raining": raining,
-        "dbz_now": None if dbz_now <= NO_ECHO else round(dbz_now, 1),
-        "intensity_now": dbz_to_mmh(dbz_now) if dbz_now >= threshold else 0.0,
+        # same value that decides "raining": the radar image is minutes old, so the rain
+        # moved on by now is taken into account, else it could be raining at 0 mm/h
+        "dbz_now": None if here_dbz <= NO_ECHO else round(here_dbz, 1),
+        "intensity_now": dbz_to_mmh(here_dbz) if raining else 0.0,
         "minutes_to_rain": minutes_to_rain,
         "minutes_to_stop": minutes_to_stop,
         "trend_dbz_10min": round(trend * 10, 1),
