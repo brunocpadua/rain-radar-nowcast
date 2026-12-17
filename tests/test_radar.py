@@ -274,3 +274,17 @@ def test_intensity_matches_raining_when_rain_moved_in():
     res = radar.analyse(frames, g, now=frames[-1].time + timedelta(minutes=15), threshold=20, horizon_min=120)
     if res["raining"]:
         assert res["intensity_now"] > 0
+
+
+def test_approach_reports_distance_per_direction():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, off in enumerate((31, 33, 37)):  # strong rain to the west, moving away
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x = int(g.hx - off / g.km_per_px)
+        d[int(g.hy) - 4 : int(g.hy) + 4, x - 6 : x] = 45
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    a = radar.approach(frames, g)
+    assert not a["approaching"]
+    assert 35 <= a["sector_km"]["W"] <= 41 and a["sector_km"]["E"] is None

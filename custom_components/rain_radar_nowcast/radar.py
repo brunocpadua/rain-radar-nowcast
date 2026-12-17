@@ -450,6 +450,7 @@ def approach(
     inside = dist <= APPROACH_KM
     minutes = max((use[-1].time - use[0].time).total_seconds() / 60, 1.0)
     best: dict[str, Any] | None = None
+    sector_km: dict[str, float | None] = {}  # nearest such rain now, per direction
     for i in range(8):
         cells = (sector == i) & inside
         near, area, sector_area = [], [], []
@@ -459,6 +460,7 @@ def approach(
             area.append(float((m & (dist <= NEAR_KM)).sum() * grid.km_per_px**2))
             sector_area.append(float(m.sum() * grid.km_per_px**2))
         now_km = near[-1]
+        sector_km[SECTORS[i]] = None if now_km is None else round(now_km, 1)
         if now_km is None:
             continue
         seen = [d for d in near if d is not None]
@@ -504,8 +506,9 @@ def approach(
             best = {**cand, "_key": key}
     if best is None:
         return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None,
-                "sector": None, "intensity_mm_h": None, "trend": None, "clear": False}
+                "sector": None, "intensity_mm_h": None, "trend": None, "clear": False, "sector_km": sector_km}
     best.pop("_key")
+    best["sector_km"] = sector_km
     return best
 
 

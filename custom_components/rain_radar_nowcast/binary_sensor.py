@@ -14,6 +14,7 @@ from .entity import RainRadarEntity
 from .radar import STRONG_DBZ, compass
 
 HOLD_S = 20 * 60
+LEAVING_KM = 3.0  # held alert is dropped once its rain is this much farther away
 RAINING_ETA_MAX = 30
 
 
@@ -111,9 +112,21 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
         if a:
             return a
         if self._held:
-            # held between frames: no arrival time or countdown, which would go stale
-            return {k: v for k, v in self._held[1].items() if k not in ("eta_min", "arrival")}
+            # held between frames: no arrival time or countdown, which would go stale,
+            # and the distance of that rain as it is now
+            held = {k: v for k, v in self._held[1].items() if k not in ("eta_min", "arrival")}
+            now_km = self._held_km_now()
+            if now_km is not None:
+                held["distance_km"] = now_km
+            return held
         return {}
+
+    def _held_km_now(self) -> float | None:
+        """Current distance of the strong rain in the held alert's direction (None if gone)."""
+        if not self._held:
+            return None
+        sector = self._held[1].get("sector")
+        return ((self.coordinator.data.get("approach") or {}).get("sector_km") or {}).get(sector)
 
     @property
     def is_on(self) -> bool:
@@ -129,7 +142,11 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
         if self._held:
             arrival = self._held[1].get("arrival")
             expired = (now - self._held[0]).total_seconds() >= HOLD_S
-            if expired or (arrival is not None and now >= arrival):
+            km_then = self._held[1].get("distance_km")
+            km_now = self._held_km_now()
+            # that rain is gone or moving away: no reason to keep warning
+            leaving = km_now is None or (km_then is not None and km_now >= km_then + LEAVING_KM)
+            if expired or leaving or (arrival is not None and now >= arrival):
                 self._held = None  # predicted time passed without the strong rain: drop it
         return self._held is not None
 
