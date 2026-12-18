@@ -31,6 +31,9 @@ NO_ECHO = -32.0
 MAX_SPEED_KMH = 150.0
 # Below this motion confidence the vector is not trusted: rain is assumed to stay put.
 MIN_CONFIDENCE = 0.3
+SLOW_KMH = 15.0  # "rain in X min" is not given for rain slower than this ...
+LIGHT_MMH = 2.0  # ... that is also lighter than this on arrival
+MAX_TIMED_MIN = 60  # farther out than this only "possible rain later", without a time
 
 # Colour lookup: packed RGBA uint32 -> dBZ
 _KEYS = np.array([int(k, 16) for k in UNIVERSAL_BLUE], dtype=np.uint32)
@@ -423,6 +426,55 @@ MAX_JUMP_KM = 25.0  # a bigger step between frames is a different cell, not moti
 SECTORS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
+INTENSITY_PCT = 75.0  # percentile of the strong echoes reported as the alert's intensity
+TREND_WINDOW_KM = 15.0  # window followed with the rain's nearest edge for its trend
+
+
+def rain_category(mm_h: float | None) -> str | None:
+    """Usual rain-rate classes (mm/h): light < 2.5 <= moderate < 10 <= heavy < 50 <= violent."""
+    if mm_h is None or mm_h <= 0:
+        return None
+    if mm_h < 2.5:
+        return "light"
+    if mm_h < 10:
+        return "moderate"
+    if mm_h < 50:
+        return "heavy"
+    return "violent"
+
+
+def _following_trend(
+    use: list[Frame], where: list[tuple[int, int] | None], minutes: float, grid: Grid, min_dbz: float
+) -> tuple[str | None, float | None]:
+    """Growing / steady / decaying of the approaching rain itself.
+
+    The window moves with the rain's nearest edge, so rain entering the followed area
+    from farther out does not read as growth (the old per-direction area did, and said
+    "growing" for almost every alert).
+    """
+    pts = [(f, w) for f, w in zip(use, where) if w is not None]
+    if len(pts) < 2:
+        return None, None
+    r = max(1, int(TREND_WINDOW_KM / grid.km_per_px))
+    h, w_ = use[-1].dbz.shape
+
+    def strong_area(f: Frame, xy: tuple[int, int]) -> float:
+        x, y = xy
+        win = f.dbz[max(y - r, 0) : min(y + r + 1, h), max(x - r, 0) : min(x + r + 1, w_)]
+        return float((win >= min_dbz).sum())
+
+    a0, a1 = strong_area(*pts[0]), strong_area(*pts[-1])
+    span = max((pts[-1][0].time - pts[0][0].time).total_seconds() / 60, 1.0)
+    if max(a0, a1) < CELL_MIN_PIXELS / 3:
+        return None, None
+    pct = (a1 - a0) / max((a0 + a1) / 2, 1.0) * 100 / (span / 10)
+    trend = "growing" if pct >= TREND_PCT else "decaying" if pct <= -TREND_PCT else "steady"
+    return trend, round(pct, 0)
+
+
+TREND_PCT = 15.0  # % per 10 min of the followed strong area
+
+
 def approach(
     frames: list[Frame],
     grid: Grid,
@@ -453,12 +505,18 @@ def approach(
     sector_km: dict[str, float | None] = {}  # nearest such rain now, per direction
     for i in range(8):
         cells = (sector == i) & inside
-        near, area, sector_area = [], [], []
+        near, area, where = [], [], []
         for f in use:
             m = cells & (f.dbz >= min_dbz)
-            near.append(float(dist[m].min()) if m.any() else None)
+            if m.any():
+                ys_, xs_ = np.nonzero(m)
+                j = int(np.argmin(dist[ys_, xs_]))
+                near.append(float(dist[ys_[j], xs_[j]]))
+                where.append((int(xs_[j]), int(ys_[j])))
+            else:
+                near.append(None)
+                where.append(None)
             area.append(float((m & (dist <= NEAR_KM)).sum() * grid.km_per_px**2))
-            sector_area.append(float(m.sum() * grid.km_per_px**2))
         now_km = near[-1]
         sector_km[SECTORS[i]] = None if now_km is None else round(now_km, 1)
         if now_km is None:
@@ -483,16 +541,16 @@ def approach(
         m = cells & (use[-1].dbz >= min_dbz)
         ys, xs = np.nonzero(m)
         k = int(np.argmin(dist[ys, xs]))
-        # intensity: strongest echo in the leading part of the approaching rain
-        lead = cells & (dist <= now_km + 15.0)
-        peak = float(use[-1].dbz[lead].max())
-        # trend of the strong area in this direction, % per 10 minutes
-        a0, a1 = sector_area[0], sector_area[-1]
-        pct = (a1 - a0) / max(a0, 1.0) * 100 / (minutes / 10)
-        trend = "growing" if pct >= GROWING_PCT else "decaying" if pct <= -GROWING_PCT else "steady"
+        # intensity: a high percentile of the strong echoes in the leading part of the
+        # approaching rain. The single strongest pixel overstates what falls at one place.
+        lead = cells & (dist <= now_km + 15.0) & (use[-1].dbz >= min_dbz)
+        level = float(np.percentile(use[-1].dbz[lead], INTENSITY_PCT))
+        trend, pct = _following_trend(use, where, minutes, grid, min_dbz)
         cand = {
-            "intensity_mm_h": round(dbz_to_mmh(peak), 1),
+            "intensity_mm_h": round(dbz_to_mmh(level), 1),
+            "intensity_category": rain_category(dbz_to_mmh(level)),
             "trend": trend,
+            "trend_pct_10min": pct,
             "clear": clear and eta is not None,
             "approaching": True,
             "distance_km": round(now_km, 1),
@@ -506,7 +564,8 @@ def approach(
             best = {**cand, "_key": key}
     if best is None:
         return {"approaching": False, "distance_km": None, "bearing": None, "area_km2": 0, "eta_min": None,
-                "sector": None, "intensity_mm_h": None, "trend": None, "clear": False, "sector_km": sector_km}
+                "sector": None, "intensity_mm_h": None, "intensity_category": None, "trend": None,
+                "trend_pct_10min": None, "clear": False, "sector_km": sector_km}
     best.pop("_key")
     best["sector_km"] = sector_km
     return best
@@ -628,6 +687,22 @@ def analyse(
             f["dbz"], f["intensity"] = None, 0.0
 
     speed = math.hypot(vx, vy) * grid.km_per_px * 60
+    # Slow, light rain drifting about is what turned into most false "rain in X min"
+    # in the archive: it rarely keeps its course. Raining here is still reported.
+    slow_light = (
+        not raining
+        and minutes_to_rain is not None
+        and speed < SLOW_KMH
+        and dbz_to_mmh(arrival_dbz) < LIGHT_MMH
+    )
+    # Far-off arrivals: about half never came and the time was off by up to an hour.
+    # Kept as "possible rain later", without a time.
+    possible_later = False
+    if not raining and minutes_to_rain is not None and not slow_light and minutes_to_rain > MAX_TIMED_MIN:
+        possible_later = True
+    if slow_light or possible_later:
+        minutes_to_rain = None
+        arrival_dbz = NO_ECHO
     heading = bearing(vx, vy) if motion_ok and speed >= 2 else None
     # Where the rain that will arrive is right now, seen from the location.
     arrival_from = None
@@ -656,6 +731,8 @@ def analyse(
         "cell_trend": cell["verdict"] if cell else None,
         "cell": cell,
         "dissipates_before_arrival": dissipates,
+        "slow_light_ignored": slow_light,
+        "possible_rain_later": possible_later,
         "approach": _approach_now(frames, grid, now),
         # any rain (not only strong) closing in: works when the motion has no confidence
         "rain_approach": _approach_now(frames, grid, now, min_dbz=threshold, allow_spreading=False),

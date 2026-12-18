@@ -6,12 +6,12 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 
 ## Features
 
-- **Minutes until rain**, with a 5-minute forecast in the attributes, and the clock time it starts.
+- **Minutes until rain**, with a 5-minute forecast in the attributes, and the clock time it starts. A time is only given up to 60 minutes ahead; rain farther out sets `possible_rain_later` instead. Slow (under 15 km/h) light (under 2 mm/h) rain is not timed at all: in testing it rarely kept its course.
 - **Minutes until the rain stops** and the clock time it stops, while it is raining.
 - **Raining now** and **Rain expected** (within a window you choose) binary sensors.
 - Rain intensity now, on arrival (strongest in the first 30 minutes of rain) and the forecast maximum, in mm/h.
 - A **Rain approaching** binary sensor: rain closing in from some direction (followed in 8 directions, seen in each of the last three frames) while it is still dry, with its distance and direction. It works even when the motion estimate has no confidence; its timing is rough, so show where the rain is rather than when it arrives.
-- A 'strong rain approaching' alert when strong rain within 60 km is closing in (followed separately in 8 directions, expected within an hour) or spreading nearby (a cell that suddenly appears much nearer is not taken as fast-moving rain), with its expected arrival time, intensity and whether it is growing. While it is already raining it only warns when strong rain is clearly closing in within 30 minutes, and a warning is dropped once its predicted time passes or that rain moves away, even when its motion cannot be measured (storms that build towards you). It stays on during light rain until the strong part arrives; an arrival estimate is given only when it is within an hour.
+- A 'strong rain approaching' alert when strong rain within 60 km is closing in (followed separately in 8 directions, expected within an hour) or spreading nearby (a cell that suddenly appears much nearer is not taken as fast-moving rain), with its expected arrival time, intensity (a high percentile of the strong echoes, plus a category: light, moderate, heavy, violent) and whether it is growing (measured on a window that moves with the rain, so rain entering the area is not mistaken for growth). While it is already raining it only warns when strong rain is clearly closing in within 30 minutes, and a warning is dropped once its predicted time passes or that rain moves away, even when its motion cannot be measured (storms that build towards you). It stays on during light rain until the strong part arrives; an arrival estimate is given only when it is within an hour.
 - Whether the arriving rain is growing, steady or weakening; rain that is shrinking fast enough to vanish before it arrives is not announced.
 - Distance and direction of the nearest rain, the direction the arriving rain comes from, and how much of the area within 25 km is wet.
 - Speed and direction the rain is moving.
@@ -70,6 +70,7 @@ automation:
 3. Phase correlation between several pairs of recent frames gives the motion of the rain field. The median of those estimates is used, and their spread becomes the motion confidence. Below 30 % confidence (too little rain on the map, or estimates that disagree) the motion is ignored, so no arrival time is invented.
 4. The mean strength of the rain near the location is compared with the same rain about 30 minutes earlier. If it is weakening, that trend is continued, which keeps the rain-end estimate from running long.
 5. The newest frame is moved along that vector in 5-minute steps, and the reflectivity that would sit over your location is read at each step. The search radius grows with lead time to allow for uncertainty.
+6. Arrivals more than 60 minutes out, and slow light rain, are reported without a time. In a replay of 47 days of radar about half of the arrivals forecast beyond 30–60 minutes did not happen, and those beyond 90 minutes were early by over an hour.
 
 ## Limitations
 

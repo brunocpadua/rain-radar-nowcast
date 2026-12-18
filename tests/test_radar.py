@@ -63,15 +63,16 @@ def test_marshall_palmer():
 def test_motion_and_arrival():
     g = radar.Grid.build(0.0, 0.0, 100)
     # a cell 60 px west of the location moving east at 0.5 px/min
-    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0)
+    frames = _frames(g, g.hx - 30 - 25, g.hy, 0.5, 0.0)
     now = frames[-1].time
     res = radar.analyse(frames, g, now=now, threshold=20, horizon_min=180)
     vx, vy = res["motion_px_min"]
     assert abs(vx - 0.5) < 0.1 and abs(vy) < 0.1
     assert res["heading"] == 90  # moving east
     assert not res["raining"]
-    # leading edge is ~60-12 px away at 0.5 px/min: ~90 min, minus sampling radius
-    assert 60 <= res["minutes_to_rain"] <= 110
+    # leading edge is ~30-12 px away at 0.5 px/min: ~30 min, minus sampling radius
+    assert 15 <= res["minutes_to_rain"] <= 50
+    assert not res["possible_rain_later"]
     assert res["nearest_bearing"] == 270  # rain lies to the west
     assert res["arrival_from"] == 270  # and the arriving rain comes from the west
 
@@ -120,7 +121,7 @@ def test_weakening_trend():
 
 def test_arrival_intensity_is_not_just_the_edge():
     g = radar.Grid.build(0.0, 0.0, 100)
-    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0, size=20, dbz=45.0)
+    frames = _frames(g, g.hx - 35 - 25, g.hy, 0.5, 0.0, size=20, dbz=45.0)
     for f in frames:  # weak 25 dBZ rim around a 45 dBZ core
         core = f.dbz == 45.0
         rim = np.zeros_like(core)
@@ -288,3 +289,57 @@ def test_approach_reports_distance_per_direction():
     a = radar.approach(frames, g)
     assert not a["approaching"]
     assert 35 <= a["sector_km"]["W"] <= 41 and a["sector_km"]["E"] is None
+
+
+def test_far_rain_has_no_time():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    # same cell, 60 px out: ~90 min away, beyond the timed range
+    frames = _frames(g, g.hx - 60 - 25, g.hy, 0.5, 0.0)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=180)
+    assert res["minutes_to_rain"] is None
+    assert res["possible_rain_later"]
+
+
+def test_slow_light_rain_is_not_timed():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    # light rain (22 dBZ, < 1 mm/h) creeping east at ~11 km/h, ~20 px away
+    frames = _frames(g, g.hx - 20 - 15, g.hy, 0.15, 0.0, dbz=22.0)
+    res = radar.analyse(frames, g, now=frames[-1].time, threshold=20, horizon_min=120)
+    assert not res["raining"]
+    assert res["slow_light_ignored"]
+    assert res["minutes_to_rain"] is None
+    # the same rain moving faster is still forecast
+    fast = _frames(g, g.hx - 40 - 15, g.hy, 0.5, 0.0, dbz=22.0)
+    res = radar.analyse(fast, g, now=fast[-1].time, threshold=20, horizon_min=120)
+    assert not res["slow_light_ignored"] and res["minutes_to_rain"] is not None
+
+
+def test_rain_category():
+    assert radar.rain_category(0) is None
+    assert radar.rain_category(1) == "light"
+    assert radar.rain_category(5) == "moderate"
+    assert radar.rain_category(20) == "heavy"
+    assert radar.rain_category(80) == "violent"
+
+
+def _band_frames(g, offs, half_widths):
+    """A strong band west of the location, nearest edge at offs km, extending westwards."""
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    frames = []
+    for i, (off, hw) in enumerate(zip(offs, half_widths)):
+        d = np.full((g.size, g.size), radar.NO_ECHO, dtype=float)
+        x = int(g.hx - off / g.km_per_px)
+        d[int(g.hy) - hw : int(g.hy) + hw, max(x - 40, 0) : x] = 45
+        frames.append(radar.Frame(t0 + timedelta(minutes=10 * i), str(i), None, d))
+    return frames
+
+
+def test_rain_entering_the_area_is_not_growth():
+    g = radar.Grid.build(0.0, 0.0, 100)
+    # same band moving in: more of it inside 60 km each frame, but it is not growing
+    steady = radar.approach(_band_frames(g, (52, 44, 36, 28), (8, 8, 8, 8)), g)
+    assert steady["approaching"] and steady["trend"] == "steady"
+    grow = radar.approach(_band_frames(g, (52, 44, 36, 28), (3, 5, 7, 9)), g)
+    assert grow["trend"] == "growing"
+    shrink = radar.approach(_band_frames(g, (52, 44, 36, 28), (9, 7, 5, 3)), g)
+    assert shrink["trend"] == "decaying"

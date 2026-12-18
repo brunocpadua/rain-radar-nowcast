@@ -81,6 +81,7 @@ class RainApproaching(RainRadarEntity, BinarySensorEntity):
             "direction": compass(a.get("bearing")),
             "bearing": a.get("bearing"),
             "rough_eta_minutes": a.get("eta_min"),
+            "intensity_category": a.get("intensity_category"),
             "trend": a.get("trend"),
         }
 
@@ -161,5 +162,6 @@ class StrongRainApproaching(RainRadarEntity, BinarySensorEntity):
             "eta_minutes": a.get("eta_min"),
             "arrival_time": a["arrival"].isoformat() if a.get("arrival") else None,
             "intensity_mm_h": a.get("intensity_mm_h"),
+            "intensity_category": a.get("intensity_category"),
             "trend": a.get("trend"),
         }

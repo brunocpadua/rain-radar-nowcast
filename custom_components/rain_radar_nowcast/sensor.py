@@ -41,6 +41,9 @@ def _forecast_attrs(d: dict[str, Any]) -> dict[str, Any]:
         "forecast": [{k: f[k] for k in ("datetime", "minutes", "intensity")} for f in d["forecast"]],
         "radar_time": d["radar_time"].isoformat(),
         "confidence": d["confidence"],
+        # rain on the way but too far (or too slow and light) for a reliable time
+        "possible_rain_later": d.get("possible_rain_later", False),
+        "slow_light_ignored": d.get("slow_light_ignored", False),
     }
 
 
