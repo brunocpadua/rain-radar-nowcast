@@ -15,6 +15,7 @@ Every few minutes it downloads the last two hours of radar frames around your lo
 - Whether the arriving rain is growing, steady or weakening; rain that is shrinking fast enough to vanish before it arrives is not announced.
 - Distance and direction of the nearest rain, the direction the arriving rain comes from, and how much of the area within 25 km is wet.
 - Speed and direction the rain is moving.
+- **Experimental** (diagnostic) sensors: minutes until rain and until strong rain from a second, optical-flow model that runs alongside the main one without driving any alert. See below.
 - **Radar** (PNG) and **Radar loop** (GIF: past two hours plus a 30-minute projection) camera entities, with your location, distance rings and a motion arrow.
 - Any location: pick it on a map during setup. Add the integration again to watch more places.
 - Image labels in English or Portuguese, following the system language or set per location.
@@ -71,6 +72,10 @@ automation:
 4. The mean strength of the rain near the location is compared with the same rain about 30 minutes earlier. If it is weakening, that trend is continued, which keeps the rain-end estimate from running long.
 5. The newest frame is moved along that vector in 5-minute steps, and the reflectivity that would sit over your location is read at each step. The search radius grows with lead time to allow for uncertainty.
 6. Arrivals more than 60 minutes out, and slow light rain, are reported without a time. In a replay of 47 days of radar about half of the arrivals forecast beyond 30–60 minutes did not happen, and those beyond 90 minutes were early by over an hour.
+
+### Experimental model
+
+The two "(experimental)" sensors come from a second model that is being evaluated before it replaces the main one. It computes dense optical flow (Farnebäck, numpy only) between the last two frames, follows your location backward along the flow to find the rain that will reach it, and requires a smoothed share of rain around that point (25 % for any rain; 40 % and at least 35 dBZ for strong rain). Rain that shrank by more than 20 % (50 % for strong rain) since the previous frame is ignored. Its settings were chosen on one rain season of radar history and checked on another season and on a dry season: it caught more rain with fewer false alarms than the main model. It adds about a second of CPU per update.
 
 ## Limitations
 

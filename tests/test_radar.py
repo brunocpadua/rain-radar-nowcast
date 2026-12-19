@@ -17,7 +17,7 @@ def _load():
     spec = importlib.util.spec_from_file_location("rrn", PKG / "__init__.py", submodule_search_locations=[str(PKG)])
     pkg = importlib.util.module_from_spec(spec)
     sys.modules["rrn"] = pkg
-    for name in ("palette", "radar"):
+    for name in ("palette", "radar", "flow"):
         s = importlib.util.spec_from_file_location(f"rrn.{name}", PKG / f"{name}.py")
         m = importlib.util.module_from_spec(s)
         sys.modules[f"rrn.{name}"] = m
@@ -343,3 +343,50 @@ def test_rain_entering_the_area_is_not_growth():
     assert grow["trend"] == "growing"
     shrink = radar.approach(_band_frames(g, (52, 44, 36, 28), (9, 7, 5, 3)), g)
     assert shrink["trend"] == "decaying"
+
+
+flow = sys.modules["rrn.flow"]
+
+
+def test_flow_sees_rain_coming():
+    g = radar.Grid.build(0.0, 0.0, 150)
+    # textured rain area (like real radar) moving east at 1 px/min, edge ~40 px west of home
+    rng = np.random.default_rng(1)
+    from scipy import ndimage
+
+    big = ndimage.gaussian_filter(rng.normal(size=(g.size, g.size * 2)), 4)
+    big = 30 + 12 * big / big.std()
+    yy, xx = np.mgrid[: g.size, : g.size * 2]
+    mask = np.hypot(xx - (g.hx + g.size - 75), yy - g.hy) < 35
+    frames = []
+    for k in range(3):
+        sh = np.roll(np.where(mask, big, radar.NO_ECHO), 10 * k, axis=1)[:, g.size :]
+        frames.append(radar.Frame(T0 + timedelta(minutes=10 * k), str(k), Image.new("RGBA", (1, 1)), sh.astype(np.float32)))
+    now = frames[-1].time + timedelta(minutes=5)
+    r = flow.flow_nowcast(frames, g, now)
+    assert r["ok"] and r["minutes_to_rain"] is not None
+    # flow is weak in clear air between the rain and home, so the time comes out late here (~85 min)
+    assert 10 <= r["minutes_to_rain"] <= 100
+    assert r["minutes_to_strong"] is not None
+
+
+def test_flow_dry_and_moving_away():
+    g = radar.Grid.build(0.0, 0.0, 150)
+    dry = _frames(g, -999, -999, 0.0, 0.0, n=3, size=1)
+    for f in dry:
+        f.dbz[:] = radar.NO_ECHO
+    assert flow.flow_nowcast(dry, g, dry[-1].time)["minutes_to_rain"] is None
+    # the same textured area east of home, moving further east
+    rng = np.random.default_rng(2)
+    from scipy import ndimage
+
+    big = ndimage.gaussian_filter(rng.normal(size=(g.size, g.size * 2)), 4)
+    big = 30 + 12 * big / big.std()
+    yy, xx = np.mgrid[: g.size, : g.size * 2]
+    mask = np.hypot(xx - (g.hx + g.size + 70), yy - g.hy) < 25
+    away = []
+    for k in range(3):
+        sh = np.roll(np.where(mask, big, radar.NO_ECHO), 10 * k, axis=1)[:, g.size :]
+        away.append(radar.Frame(T0 + timedelta(minutes=10 * k), str(k), Image.new("RGBA", (1, 1)), sh.astype(np.float32)))
+    r = flow.flow_nowcast(away, g, away[-1].time)
+    assert r["ok"] and r["minutes_to_rain"] is None

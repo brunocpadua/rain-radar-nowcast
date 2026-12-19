@@ -151,6 +151,22 @@ SENSORS: tuple[RadarSensorDescription, ...] = (
         attrs=lambda d: {"bearing": d["heading"]},
     ),
     RadarSensorDescription(
+        key="minutes_to_rain_experimental",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: (d.get("flow") or {}).get("minutes_to_rain"),
+        attrs=lambda d: {k: (d.get("flow") or {}).get(k) for k in ("ok", "frame_time")},
+    ),
+    RadarSensorDescription(
+        key="minutes_to_strong_rain_experimental",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: (d.get("flow") or {}).get("minutes_to_strong"),
+        attrs=lambda d: {"source_dbz": (d.get("flow") or {}).get("strong_dbz")},
+    ),
+    RadarSensorDescription(
         key="radar_time",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,

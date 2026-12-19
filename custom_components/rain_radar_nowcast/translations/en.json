@@ -140,6 +140,12 @@
           "steady": "Steady",
           "decaying": "Weakening"
         }
+      },
+      "minutes_to_rain_experimental": {
+        "name": "Minutes until rain (experimental)"
+      },
+      "minutes_to_strong_rain_experimental": {
+        "name": "Minutes until strong rain (experimental)"
       }
     },
     "binary_sensor": {

@@ -31,6 +31,7 @@ from .const import (
     UPDATE_INTERVAL,
     USER_AGENT,
 )
+from .flow import flow_nowcast
 from .radar import Fetcher, Grid, RadarError, analyse, render
 
 type RainRadarConfigEntry = ConfigEntry[RainRadarCoordinator]
@@ -90,6 +91,11 @@ class RainRadarCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 frames, self.grid, now=now, threshold=self.threshold, horizon_min=self.horizon
             )
         )
+        try:  # experimental model, shadow only: never let it break the main sensors
+            result["flow"] = await self.hass.async_add_executor_job(lambda: flow_nowcast(frames, self.grid, now))
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("Experimental flow nowcast failed")
+            result["flow"] = None
         basemap = await self._fetcher.async_basemap(self.grid, loop) if self.use_basemap else None
         tz = dt_util.get_default_time_zone()
         try:
